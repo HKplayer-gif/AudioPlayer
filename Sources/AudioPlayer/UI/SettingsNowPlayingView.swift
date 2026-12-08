@@ -108,6 +108,22 @@ struct SettingsNowPlayingView: View {
                 .font(.headline)
 
             HStack {
+                Text("Player UI")
+                Spacer()
+                Picker(
+                    "",
+                    selection: $draft.playerUI
+                ) {
+                    ForEach(PlayerUIStyle.allCases, id: \.self) { style in
+                        Text(style.displayName)
+                            .tag(style)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 160)
+            }
+
+            HStack {
                 Text("Playback Processing Mode")
                 Spacer()
                 Picker(
@@ -410,6 +426,8 @@ struct SettingsNowPlayingView: View {
         draft.playbackProcessingMode =
             defaults.playbackProcessingMode
 
+        draft.playerUI = defaults.playerUI
+
         draft.audioProcessingAlgorithm =
             defaults.audioProcessingAlgorithm
 
@@ -441,6 +459,8 @@ struct SettingsNowPlayingView: View {
     private func cancelChanges() {
         draft.playbackProcessingMode =
             appController.settings.playbackProcessingMode
+
+        draft.playerUI = appController.settings.playerUI
 
         draft.audioProcessingAlgorithm =
             appController.settings.audioProcessingAlgorithm
@@ -475,6 +495,8 @@ struct SettingsNowPlayingView: View {
 
         settings.playbackProcessingMode =
             draft.playbackProcessingMode
+
+        settings.playerUI = draft.playerUI
 
         settings.audioProcessingAlgorithm =
             draft.audioProcessingAlgorithm

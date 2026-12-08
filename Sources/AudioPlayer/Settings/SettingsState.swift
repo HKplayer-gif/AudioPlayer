@@ -31,6 +31,8 @@ struct SettingsState: Codable, Equatable {
 
     var trackGap: TrackGap
 
+    var playerUI: PlayerUIStyle
+
     var speedFixEnabled: Bool
 
     var progressSaveMode: ProgressSaveMode
@@ -90,6 +92,7 @@ struct SettingsState: Codable, Equatable {
         playbackProcessingMode: .processed,
         audioProcessingAlgorithm: .systemTimePitch,
         trackGap: .none,
+        playerUI: .classic,
         speedFixEnabled: true,
         progressSaveMode: .everySecond,
         historyCapacity: 10,
@@ -130,6 +133,7 @@ struct SettingsState: Codable, Equatable {
         case playbackProcessingMode
         case audioProcessingAlgorithm
         case trackGap
+        case playerUI
         case speedFixEnabled
         case progressSaveMode
         case historyCapacity
@@ -177,6 +181,7 @@ struct SettingsState: Codable, Equatable {
         playbackProcessingMode: PlaybackProcessingMode,
         audioProcessingAlgorithm: AudioProcessingAlgorithm,
         trackGap: TrackGap,
+        playerUI: PlayerUIStyle = .classic,
         speedFixEnabled: Bool,
         progressSaveMode: ProgressSaveMode,
         historyCapacity: Int,
@@ -215,6 +220,7 @@ struct SettingsState: Codable, Equatable {
         self.playbackProcessingMode = playbackProcessingMode
         self.audioProcessingAlgorithm = audioProcessingAlgorithm
         self.trackGap = trackGap
+        self.playerUI = playerUI
         self.speedFixEnabled = speedFixEnabled
         self.progressSaveMode = progressSaveMode
         self.historyCapacity = historyCapacity
@@ -272,6 +278,11 @@ struct SettingsState: Codable, Equatable {
             TrackGap.self,
             forKey: .trackGap
         ) ?? .none
+
+        playerUI = try container.decodeIfPresent(
+            PlayerUIStyle.self,
+            forKey: .playerUI
+        ) ?? .classic
 
         speedFixEnabled = try container.decodeIfPresent(
             Bool.self,

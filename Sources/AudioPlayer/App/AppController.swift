@@ -125,6 +125,16 @@ final class AppController {
             self.next()
         }
 
+        nowPlayingController.onChangePlaybackPosition = { [weak self] position in
+            guard let self,
+                  self.player.currentTrackURL != nil,
+                  position.isFinite else {
+                return
+            }
+
+            self.seek(to: position)
+        }
+
         AudioPlayerAppDelegate.externalFileOpenHandler = { [weak self] urls in
             guard let self else {
                 return
@@ -147,16 +157,15 @@ final class AppController {
         player.onPersistentStateChange = { [weak self] playerState in
             self?.persistence.reportPlayer(playerState)
         }
+        player.onPlaybackRateChange = { [weak self] in
+            self?.updateNowPlayingInfo()
+        }
         player.onPlaybackStateChange = { [weak self] playbackState in
             guard let self else {
                 return
             }
 
-            self.nowPlayingController.update(
-                playbackState: playbackState,
-                currentTrackURL: self.player.currentTrackURL,
-                currentTrackDuration: self.player.currentTrackDuration
-            )
+            self.updateNowPlayingInfo()
             self.updateBPMKeyAnalysisForCurrentTrack()
 
             switch playbackState {
@@ -214,10 +223,10 @@ final class AppController {
                 self.next()
 
             case .seekBackward:
-                self.player.seek(to: self.player.currentPlaybackPosition - self.settings.seekStep.seconds)
+                self.seek(to: self.player.currentPlaybackPosition - self.settings.seekStep.seconds)
 
             case .seekForward:
-                self.player.seek(to: self.player.currentPlaybackPosition + self.settings.seekStep.seconds)
+                self.seek(to: self.player.currentPlaybackPosition + self.settings.seekStep.seconds)
 
             case .mouseSideButtonDown:
                 let succeeded: Bool
@@ -346,6 +355,35 @@ final class AppController {
     private func stopPlaybackMonitor() {
         playbackMonitorTask?.cancel()
         playbackMonitorTask = nil
+    }
+
+    private func updateNowPlayingInfo() {
+        let position = player.currentPlaybackPosition(
+            shouldAutoSave: false,
+            detectPlaybackEnd: false
+        ) ?? player.currentPlaybackPosition
+
+        let playbackRate: Double
+        if player.playbackState == .playing {
+            playbackRate = player.playbackProcessingMode == .native
+                ? 1.0
+                : min(max(player.speed, 0.1), 3.0)
+        } else {
+            playbackRate = 0.0
+        }
+
+        nowPlayingController.update(
+            playbackState: player.playbackState,
+            currentTrackURL: player.currentTrackURL,
+            currentTrackDuration: player.currentTrackDuration,
+            playbackPosition: position,
+            playbackRate: playbackRate
+        )
+    }
+
+    func seek(to position: TimeInterval) {
+        player.seek(to: position)
+        updateNowPlayingInfo()
     }
 
     func setSettingsHasUnsavedChanges(_ value: Bool) {
@@ -1117,7 +1155,7 @@ final class AppController {
             return
         }
 
-        player.seek(to: 0.0)
+        seek(to: 0.0)
         persistence.saveQueueResume(queue.resumeSnapshot)
     }
 

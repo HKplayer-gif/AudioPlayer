@@ -729,7 +729,7 @@ struct SettingsOthersView: View {
             HStack {
                 Text("Version")
                 Spacer()
-                Text("v26.11.2")
+                Text("v26.12.13")
                     .foregroundStyle(.secondary)
             }
 

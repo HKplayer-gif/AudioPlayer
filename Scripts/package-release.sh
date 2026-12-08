@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-VERSION="26.11.2"
-BUILD_NUMBER="26.11.2"
+VERSION="${VERSION:-26.12.13}"
+BUILD_NUMBER="${BUILD_NUMBER:-$VERSION}"
 APP_NAME="Audio Player"
 BUNDLE_ID="com.audioplayer"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

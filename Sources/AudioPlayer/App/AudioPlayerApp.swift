@@ -3,7 +3,6 @@ import AppKit
 
 @MainActor
 final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private static let windowFrameDefaultsKey = "AudioPlayerMainWindowFrame.v1"
     static var pendingExternalFileURLs: [URL] = []
     static var externalFileOpenHandler: (([URL]) -> Void)?
 
@@ -23,6 +22,8 @@ final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
             .environment(appController)
 
         let hostingView = NSHostingView(rootView: rootView)
+        // Let AppKit manage the standard frame instead of SwiftUI's fitting size.
+        hostingView.sizingOptions = []
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
             styleMask: [
@@ -36,14 +37,19 @@ final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         )
 
         window.title = "Audio Player"
+        // Keep the app in the current desktop; do not enter native full-screen Spaces.
+        window.collectionBehavior = [.fullScreenNone]
         window.contentView = hostingView
-        window.minSize = NSSize(width: 1100, height: 700)
         window.delegate = self
-        restoreWindowFrame(for: window)
-        window.makeKeyAndOrderFront(nil)
         mainWindow = window
-
+        window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // Allow AppKit to finish presenting the ordinary window before asking
+        // it to apply its standard (visible-screen) frame.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak window] in
+            guard let window, !window.isZoomed else { return }
+            window.zoom(nil)
+        }
 
         AudioPlayerAppDelegate.externalFileOpenHandler = { [weak self] urls in
             guard let self else { return }
@@ -53,82 +59,13 @@ final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         }
     }
 
-    private func restoreWindowFrame(for window: NSWindow) {
-        let defaults = UserDefaults.standard
-        let frame: NSRect
-        if let storedFrame = defaults.string(forKey: Self.windowFrameDefaultsKey) {
-            frame = NSRectFromString(storedFrame)
-        } else if let legacyFrame = defaults.string(forKey: "NSWindow Frame AudioPlayerMainWindow") {
-            // NSWindow's legacy autosave value is eight space-separated numbers,
-            // not the NSStringFromRect format used by this explicit store.
-            let values = legacyFrame.split(whereSeparator: \.isWhitespace).compactMap { Double($0) }
-            guard values.count >= 4 else {
-                window.center()
-                return
-            }
-            frame = NSRect(x: values[0], y: values[1], width: values[2], height: values[3])
-        } else {
-            window.center()
-            return
-        }
-
-        var frameToRestore = frame
-        guard frame.origin.x.isFinite,
-              frame.origin.y.isFinite,
-              frame.width.isFinite,
-              frame.height.isFinite,
-              frame.width >= window.minSize.width,
-              frame.height >= window.minSize.height else {
-            window.center()
-            return
-        }
-
-        let screens = NSScreen.screens
-        guard let screen = screens.first(where: { $0.visibleFrame.intersects(frame) })
-            ?? NSScreen.main else {
-            window.center()
-            return
-        }
-
-        let visibleFrame = screen.visibleFrame
-        frameToRestore.size.width = min(max(frameToRestore.width, window.minSize.width), visibleFrame.width)
-        frameToRestore.size.height = min(max(frameToRestore.height, window.minSize.height), visibleFrame.height)
-        frameToRestore.origin.x = min(
-            max(frameToRestore.origin.x, visibleFrame.minX),
-            visibleFrame.maxX - frameToRestore.width
-        )
-        frameToRestore.origin.y = min(
-            max(frameToRestore.origin.y, visibleFrame.minY),
-            visibleFrame.maxY - frameToRestore.height
-        )
-        window.setFrame(frameToRestore, display: false)
-        saveWindowFrame(window)
-    }
-
-    private func saveWindowFrame(_ window: NSWindow?) {
-        guard let window, !window.isMiniaturized else { return }
-        UserDefaults.standard.set(
-            NSStringFromRect(window.frame),
-            forKey: Self.windowFrameDefaultsKey
-        )
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        saveWindowFrame(notification.object as? NSWindow)
-    }
-
-    func windowDidMove(_ notification: Notification) {
-        saveWindowFrame(notification.object as? NSWindow)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        saveWindowFrame(notification.object as? NSWindow)
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
+        let screen = window.screen ?? NSScreen.main ?? NSScreen.screens.first
+        return screen?.visibleFrame ?? newFrame
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         appController.shutdown()
-        saveWindowFrame(mainWindow)
-        UserDefaults.standard.synchronize()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

@@ -6,6 +6,7 @@
   "pitchAdjustmentAccuracy": "semitone",
   "mouseSideButtonsEnabled": false,
   "playbackProcessingMode": "processed",
+  "playerUI": "classic",
   "audioProcessingAlgorithm": "systemTimePitch",
   "trackGap": 0,
   "speedFixEnabled": true,

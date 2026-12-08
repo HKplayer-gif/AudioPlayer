@@ -89,6 +89,7 @@ final class Player {
         didSet {
             guard oldValue != playbackProcessingMode else { return }
             applyPlaybackProcessingModeChange()
+            onPlaybackRateChange?()
         }
     }
     var audioProcessingAlgorithm: AudioProcessingAlgorithm = .systemTimePitch {
@@ -112,6 +113,7 @@ final class Player {
 
     var onPersistentStateChange: ((PlayerState) -> Void)?
     var onPlaybackStateChange: ((PlaybackState) -> Void)?
+    var onPlaybackRateChange: (() -> Void)?
     var onPlaybackEnded: (() -> Void)?
 
     var volume: Double = 1.0 {
@@ -133,6 +135,7 @@ final class Player {
             updateSpeed()
 
             reportPersistentState()
+            onPlaybackRateChange?()
         }
     }
 

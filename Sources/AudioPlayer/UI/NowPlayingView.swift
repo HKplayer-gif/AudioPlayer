@@ -744,27 +744,36 @@ struct NowPlayingView: View {
 
             HStack(alignment: .top, spacing: 18) {
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.black.opacity(0.75))
+                if appController.settings.playerUI == .vinyl {
+                    VinylTurntableView(
+                        coverImage: coverImage,
+                        playbackState: player.playbackState,
+                        playbackPosition: playbackProgress.position,
+                        isApplicationActive: appController.isApplicationActive
+                    )
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.black.opacity(0.75))
 
-                    if let coverImage {
-                        Image(nsImage: coverImage)
-                            .resizable()
-                            .scaledToFill()
-                            .clipShape(
-                                RoundedRectangle(cornerRadius: 8)
-                            )
-                    } else {
-                        Text("COVER")
-                            .font(.headline)
-                            .foregroundStyle(.white.opacity(0.75))
+                        if let coverImage {
+                            Image(nsImage: coverImage)
+                                .resizable()
+                                .scaledToFill()
+                                .clipShape(
+                                    RoundedRectangle(cornerRadius: 8)
+                                )
+                        } else {
+                            Text("COVER")
+                                .font(.headline)
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
                     }
+                    .frame(width: 150, height: 150)
+                    .clipShape(
+                        RoundedRectangle(cornerRadius: 8)
+                    )
                 }
-                .frame(width: 150, height: 150)
-                .clipShape(
-                    RoundedRectangle(cornerRadius: 8)
-                )
 
                 currentTrackInfo
                     .padding(.top, 8)
@@ -862,7 +871,7 @@ struct NowPlayingView: View {
                             seekPosition = playbackProgress.position
                             isSeeking = true
                         } else {
-                            player.seek(to: seekPosition)
+                            appController.seek(to: seekPosition)
                             playbackProgress.update(
                                 position: seekPosition,
                                 duration: playbackProgress.duration
