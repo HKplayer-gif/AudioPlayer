@@ -23,7 +23,7 @@ struct PitchCycleRow: View {
             )
             .font(.title3)
 
-            Text(title)
+            GlowText(title)
                 .lineLimit(1)
 
             Spacer()

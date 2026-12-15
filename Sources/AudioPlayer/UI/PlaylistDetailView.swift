@@ -73,7 +73,7 @@ struct PlaylistDetailView: View {
                 cleanPlaylist()
             }
         } message: {
-            Text(
+            GlowText(
                 "All unavailable tracks will be removed from this playlist."
             )
         }
@@ -87,7 +87,7 @@ struct PlaylistDetailView: View {
                 deletePendingItems()
             }
         } message: {
-            Text(
+            GlowText(
                 "The selected songs will be removed from this playlist."
             )
         }
@@ -128,7 +128,7 @@ struct PlaylistDetailView: View {
                 }
             }
         } message: {
-            Text(
+            GlowText(
                 (activeAddAlert == .failed
                     ? failedAddURLs
                     : duplicateAddURLs)
@@ -156,7 +156,7 @@ struct PlaylistDetailView: View {
                 appController.dismissPlaybackError()
             }
         } message: {
-            Text(
+            GlowText(
                 appController.playbackErrorMessage
                 ?? "The selected audio file could not be played."
             )
@@ -288,14 +288,14 @@ struct PlaylistDetailView: View {
                     with: playlistID
                 ) {
 
-                Text(playlist.name)
+                GlowText(playlist.name)
                     .font(.title2)
                     .fontWeight(.semibold)
                     .lineLimit(1)
 
             } else {
 
-                Text("Playlist Not Found")
+                GlowText("Playlist Not Found")
                     .font(.title2)
                     .fontWeight(.semibold)
             }
@@ -567,7 +567,7 @@ Spacer()
 
         } else {
 
-            Text("Playlist Not Found")
+            GlowText("Playlist Not Found")
                 .foregroundStyle(.secondary)
                 .frame(
                     maxWidth: .infinity,
@@ -587,10 +587,10 @@ Spacer()
             .font(.system(size: 32))
             .foregroundStyle(.secondary)
 
-            Text("Playlist is Empty")
+            GlowText("Playlist is Empty")
                 .font(.title3)
 
-            Text(
+            GlowText(
                 "Add songs to this playlist "
                 + "to get started."
             )
@@ -680,6 +680,7 @@ onActivate: {
                             .padding(.leading, 52)
                     }
                 }
+                .background(GlowLaserScrollViewBridge())
             }
         }
         .contentShape(Rectangle())

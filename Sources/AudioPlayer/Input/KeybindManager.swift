@@ -136,8 +136,6 @@ final class KeybindManager {
     func startMonitoring() {
         keyboardHotKeyManager.update(
             quickKeysEnabled: quickKeysEnabled,
-            trackNavigationEnabled: quickTrackNavigationEnabled,
-            playPauseEnabled: quickPlayPauseEnabled,
             arrowSeekingEnabled: arrowKeySeekingEnabled,
             applicationActive: applicationIsActive
         )
@@ -292,8 +290,6 @@ private final class KeyboardHotKeyManager {
 
     func update(
         quickKeysEnabled: Bool,
-        trackNavigationEnabled: Bool,
-        playPauseEnabled: Bool,
         arrowSeekingEnabled: Bool,
         applicationActive: Bool
     ) {
@@ -301,9 +297,9 @@ private final class KeyboardHotKeyManager {
         guard quickKeysEnabled else { return }
         installEventHandler()
 
-        // F7/F8/F9 are deliberately NOT registered as Carbon hotkeys.
-        // Their physical media-key events belong to macOS/MPRemoteCommandCenter,
-        // allowing the system to route them to the active media session.
+        // Physical F7/F8/F9 media keys are handled by MPRemoteCommandCenter.
+        // Those commands are enabled only after a track has been restored/published
+        // and only when the corresponding user setting is enabled.
         guard applicationActive else { return }
 
         if arrowSeekingEnabled {

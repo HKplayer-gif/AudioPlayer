@@ -23,7 +23,6 @@ struct LibraryView: View {
     @State private var recentFoldersTransitionID = UUID()
     @State private var isRefreshingHistory = false
     @State private var isRefreshingLibrary = false
-    @State private var hoveredSection: LibrarySource?
 
     @State private var specificFileErrorMessage: String?
 
@@ -55,23 +54,19 @@ struct LibraryView: View {
 
         VStack(spacing: 0) {
 
-            HStack(spacing: 0) {
-                sectionButton(
-                    title: "History",
-                    section: .history
-                )
-
-                sectionButton(
-                    title: "Selected Folder",
-                    section: .selectedFolder
-                )
-
-                sectionButton(
-                    title: "Specific File",
-                    section: .browser
-                )
+            JellyRadioBar(
+                options: [
+                    JellyRadioOption(value: LibrarySource.history, title: "History"),
+                    JellyRadioOption(value: LibrarySource.selectedFolder, title: "Selected Folder"),
+                    JellyRadioOption(value: LibrarySource.browser, title: "Specific File")
+                ],
+                selection: selectedSource,
+                isEnabled: appController.settings.enableLiquidGlass
+            ) { source in
+                selectedSource = source
             }
-            .padding()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
 
             Divider()
 
@@ -95,6 +90,7 @@ struct LibraryView: View {
             )
         }
         .navigationTitle("Library")
+        .tint(appController.isEnhancedAnimationEnabled ? Color.white : nil)
         .alert(
             "Folder Not Found",
             isPresented: $showingFolderNotFound
@@ -105,7 +101,7 @@ struct LibraryView: View {
                     .clearFolderNotFoundState()
             }
         } message: {
-            Text("The selected folder could not be found.")
+            GlowText("The selected folder could not be found.")
         }
                 .alert(
             "Unable to Play",
@@ -124,7 +120,7 @@ struct LibraryView: View {
                 appController.dismissPlaybackError()
             }
         } message: {
-            Text(
+            GlowText(
                 appController.playbackErrorMessage
                 ?? "The selected audio file could not be played."
             )
@@ -169,7 +165,7 @@ struct LibraryView: View {
                 specificFileErrorMessage = nil
             }
         } message: {
-            Text(
+            GlowText(
                 specificFileErrorMessage
                 ?? "The selected file could not be loaded."
             )
@@ -197,48 +193,6 @@ struct LibraryView: View {
         appController.persistence.reportApp(appState)
     }
 
-    private func sectionButton(
-        title: String,
-        section: LibrarySource
-    ) -> some View {
-        Button {
-            selectedSource = section
-        } label: {
-            Text(title)
-                .frame(
-                    maxWidth: .infinity
-                )
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(
-                        cornerRadius: 6
-                    )
-                    .fill(
-                        Color.primary.opacity(
-                            selectedSource == section
-                                ? 0.26
-                                : hoveredSection == section
-                                    ? 0.14
-                                    : 0.07
-                        )
-                    )
-                )
-                .contentShape(
-                    RoundedRectangle(
-                        cornerRadius: 6
-                    )
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredSection = hovering ? section : nil
-        }
-        .frame(
-            maxWidth: .infinity
-        )
-        .frame(height: 28)
-    }
-
     // MARK: - History
 
     @ViewBuilder
@@ -248,7 +202,7 @@ struct LibraryView: View {
 
             HStack {
 
-                Text("History")
+                GlowText("History")
                     .font(.headline)
 
                 Spacer()
@@ -292,6 +246,7 @@ struct LibraryView: View {
                         systemImage: "arrow.clockwise"
                     )
                 }
+                .modifier(EnhancedToolbarButtonChrome())
             }
             .padding()
 
@@ -303,13 +258,11 @@ struct LibraryView: View {
 
             } else if appController.history.sortedRecords.isEmpty {
 
-                ContentUnavailableView(
-                    "No History",
-                    systemImage: "clock",
-                    description: Text(
-                        "Played tracks will appear here."
-                    )
-                )
+                ContentUnavailableView {
+                    Label("No History", systemImage: "clock")
+                } description: {
+                    GlowText("Played tracks will appear here.")
+                }
 
             } else {
 
@@ -370,7 +323,7 @@ struct LibraryView: View {
 
             HStack {
 
-                Text(appController.selectedFolder.folderName)
+                GlowText(appController.selectedFolder.folderName)
                     .font(.headline)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -394,6 +347,7 @@ struct LibraryView: View {
                         systemImage: "folder"
                     )
                 }
+                .modifier(EnhancedToolbarButtonChrome())
 
                 RecentFoldersControl(
                     entries: appController.selectedFolder.history.entries,
@@ -452,8 +406,11 @@ struct LibraryView: View {
                         systemImage: "arrow.clockwise"
                     )
                 }
+                .modifier(EnhancedToolbarButtonChrome())
             }
             .padding()
+            .foregroundStyle(appController.isEnhancedAnimationEnabled ? Color.white : Color.primary)
+            .tint(appController.isEnhancedAnimationEnabled ? Color.white : nil)
 
             Divider()
 
@@ -465,13 +422,11 @@ struct LibraryView: View {
 
                 } else if appController.library.sortedTracks.isEmpty {
 
-                    ContentUnavailableView(
-                        "No Audio Files",
-                        systemImage: "music.note",
-                        description: Text(
-                            "No supported audio files were found in this folder."
-                        )
-                    )
+                    ContentUnavailableView {
+                        Label("No Audio Files", systemImage: "music.note")
+                    } description: {
+                        GlowText("No supported audio files were found in this folder.")
+                    }
 
                 } else {
 
@@ -512,13 +467,11 @@ struct LibraryView: View {
 
             } else {
 
-                ContentUnavailableView(
-                    "No Folder Selected",
-                    systemImage: "folder",
-                    description: Text(
-                        "Choose a folder to browse your music."
-                    )
-                )
+                ContentUnavailableView {
+                    Label("No Folder Selected", systemImage: "folder")
+                } description: {
+                    GlowText("Choose a folder to browse your music.")
+                }
             }
         }
         .frame(
@@ -537,7 +490,7 @@ struct LibraryView: View {
 
             HStack {
 
-                Text("Specific File")
+                GlowText("Specific File")
                     .font(.headline)
 
                 Spacer()
@@ -604,13 +557,11 @@ struct LibraryView: View {
 
             } else {
 
-                ContentUnavailableView(
-                    "No File Selected",
-                    systemImage: "doc",
-                    description: Text(
-                        "Choose an audio file to play it here."
-                    )
-                )
+                ContentUnavailableView {
+                    Label("No File Selected", systemImage: "doc")
+                } description: {
+                    GlowText("Choose an audio file to play it here.")
+                }
             }
         }
         .frame(
@@ -623,7 +574,7 @@ struct LibraryView: View {
     @ViewBuilder
     private var quickSearchIndicator: some View {
         if !quickSearchController.buffer.isEmpty {
-            Text("Search Active")
+            GlowText("Search Active")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize()

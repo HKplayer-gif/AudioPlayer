@@ -37,6 +37,11 @@ final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         )
 
         window.title = "Audio Player"
+        // Start in the native window appearance. Mode 2 applies its own navy
+        // surface through WindowBackgroundAppearanceBridge; Mode 1 never inherits it.
+        window.backgroundColor = .windowBackgroundColor
+        window.titlebarAppearsTransparent = false
+        window.titlebarSeparatorStyle = .automatic
         // Keep the app in the current desktop; do not enter native full-screen Spaces.
         window.collectionBehavior = [.fullScreenNone]
         window.contentView = hostingView

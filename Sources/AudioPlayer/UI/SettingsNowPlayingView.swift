@@ -45,7 +45,7 @@ struct SettingsNowPlayingView: View {
             Button("Cancel", role: .cancel) {
             }
         } message: {
-            Text(
+            GlowText(
                 "This will permanently remove all playlists."
             )
         }
@@ -55,7 +55,7 @@ struct SettingsNowPlayingView: View {
 
     private var header: some View {
         HStack {
-            Text("Now Playing")
+            GlowText("Now Playing")
                 .font(.headline)
 
             Spacer()
@@ -63,33 +63,34 @@ struct SettingsNowPlayingView: View {
             Button("Reset") {
                 resetDraft()
             }
+            .modifier(EnhancedToolbarButtonChrome())
 
             Button("Cancel") {
                 cancelChanges()
             }
+            .modifier(EnhancedToolbarButtonChrome())
 
             Button("Save") {
                 saveChanges()
             }
+            .modifier(EnhancedToolbarButtonChrome())
         }
         .padding()
+        .foregroundStyle(appController.isEnhancedAnimationEnabled ? Color.white : Color.primary)
+        .tint(appController.isEnhancedAnimationEnabled ? Color.white : nil)
     }
 
     // MARK: - Content
 
     private var content: some View {
         ScrollView {
-            VStack(
-                alignment: .leading,
-                spacing: 24
-            ) {
-                playbackSection
-                adjustmentAccuracySection
-                progressSection
-                playlistSection
-
-                Spacer()
-            }
+            SettingsTransitionList(sections: [
+                SettingsTransitionSection(id: "playback", content: AnyView(playbackSection)),
+                SettingsTransitionSection(id: "adjustment-accuracy", content: AnyView(adjustmentAccuracySection)),
+                SettingsTransitionSection(id: "progress", content: AnyView(progressSection)),
+                SettingsTransitionSection(id: "playlists", content: AnyView(playlistSection))
+            ])
+            .background(GlowLaserScrollViewBridge())
         }
         .frame(
             maxWidth: .infinity,
@@ -102,39 +103,40 @@ struct SettingsNowPlayingView: View {
     private var playbackSection: some View {
         VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 0
         ) {
-            Text("Playback")
+            GlowText("Playback")
                 .font(.headline)
 
             HStack {
-                Text("Player UI")
+                GlowText("Player UI")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.playerUI
                 ) {
                     ForEach(PlayerUIStyle.allCases, id: \.self) { style in
-                        Text(style.displayName)
+                        GlowText(style.displayName)
                             .tag(style)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Playback Processing Mode")
+                GlowText("Playback Processing Mode")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.playbackProcessingMode
                 ) {
-                    Text("Native")
+                    GlowText("Native")
                         .tag(
                             PlaybackProcessingMode.native
                         )
-                    Text("Processed")
+                    GlowText("Processed")
                         .tag(
                             PlaybackProcessingMode.processed
                         )
@@ -142,9 +144,10 @@ struct SettingsNowPlayingView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Processing Algorithm")
+                GlowText("Processing Algorithm")
                 Spacer()
                 Picker(
                     "",
@@ -154,18 +157,19 @@ struct SettingsNowPlayingView: View {
                         AudioProcessingAlgorithm.allCases,
                         id: \.self
                     ) { algorithm in
-                        Text(algorithm.displayName)
+                        GlowText(algorithm.displayName)
                             .tag(algorithm)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("Enable Speed Fix")
+                        GlowText("Enable Speed Fix")
 
                         Button {
                             showSpeedFixHelp = true
@@ -190,22 +194,24 @@ struct SettingsNowPlayingView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Track Gap")
+                GlowText("Track Gap")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.trackGap
                 ) {
                     ForEach(TrackGap.allCases, id: \.self) { gap in
-                        Text(gap.displayName)
+                        GlowText(gap.displayName)
                             .tag(gap)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
         }
         .frame(
             maxWidth: .infinity,
@@ -218,31 +224,31 @@ struct SettingsNowPlayingView: View {
             alignment: .leading,
             spacing: 12
         ) {
-            Text("Enable Speed Fix")
+            GlowText("Enable Speed Fix")
                 .font(.headline)
 
-            Text("This is a workaround for a known Speed Transition problem in the original playback path. Under some repeated speed changes, the audio can become severely distorted or, very rarely, fall into a silent or invalid render state.")
+            GlowText("This is a workaround for a known Speed Transition problem in the original playback path. Under some repeated speed changes, the audio can become severely distorted or, very rarely, fall into a silent or invalid render state.")
 
-            Text("Scope: Speed Fix applies only to the System playback algorithm. SoundTouch and Signalsmith use their own independent playback pipelines and are not affected by this setting.")
+            GlowText("Scope: Speed Fix applies only to the System playback algorithm. SoundTouch and Signalsmith use their own independent playback pipelines and are not affected by this setting.")
                 .foregroundStyle(.secondary)
 
-            Text("What it changes")
+            GlowText("What it changes")
                 .font(.subheadline.weight(.semibold))
 
-            Text("Instead of continuously reusing the same playback lane, Speed Fix alternates between two preconnected audio lanes. When Speed changes, the inactive lane is reconfigured and scheduled from the current playback position, then becomes the audible lane.")
+            GlowText("Instead of continuously reusing the same playback lane, Speed Fix alternates between two preconnected audio lanes. When Speed changes, the inactive lane is reconfigured and scheduled from the current playback position, then becomes the audible lane.")
 
-            Text("Why")
+            GlowText("Why")
                 .font(.subheadline.weight(.semibold))
 
-            Text("The exact underlying cause has not been proven. The separate-lane approach is being used because repeated testing suggests it can avoid the problematic long-lived playback state while keeping the existing AVFoundation playback core.")
+            GlowText("The exact underlying cause has not been proven. The separate-lane approach is being used because repeated testing suggests it can avoid the problematic long-lived playback state while keeping the existing AVFoundation playback core.")
 
-            Text("If disabled")
+            GlowText("If disabled")
                 .font(.subheadline.weight(.semibold))
 
-            Text("Audio Player returns to the original single-lane playback path. This may reduce the small transition overhead, but it can re-expose the Speed Transition distortion and silence problems described above.")
+            GlowText("Audio Player returns to the original single-lane playback path. This may reduce the small transition overhead, but it can re-expose the Speed Transition distortion and silence problems described above.")
                 .foregroundStyle(.secondary)
 
-            Text("If you have a better solution, please contact me at hkplayergif.dev@gmail.com.")
+            GlowText("If you have a better solution, please contact me at hkplayergif.dev@gmail.com.")
                 .foregroundStyle(.secondary)
         }
         .padding(16)
@@ -252,27 +258,27 @@ struct SettingsNowPlayingView: View {
     private var adjustmentAccuracySection: some View {
         VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 0
         ) {
-            Text("Adjustment Accuracy")
+            GlowText("Adjustment Accuracy")
                 .font(.headline)
 
             HStack {
-                Text("Pitch")
+                GlowText("Pitch")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.pitchAdjustmentAccuracy
                 ) {
-                    Text("Semitones")
+                    GlowText("Semitones")
                         .tag(
                             PitchAdjustmentAccuracy.semitone
                         )
-                    Text("0.1")
+                    GlowText("0.1")
                         .tag(
                             PitchAdjustmentAccuracy.tenth
                         )
-                    Text("0.01")
+                    GlowText("0.01")
                         .tag(
                             PitchAdjustmentAccuracy.hundredth
                         )
@@ -280,42 +286,45 @@ struct SettingsNowPlayingView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Speed")
+                GlowText("Speed")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.speedAdjustmentStep
                 ) {
-                    Text("1%")
+                    GlowText("1%")
                         .tag(0.01)
-                    Text("5%")
+                    GlowText("5%")
                         .tag(0.05)
-                    Text("10%")
+                    GlowText("10%")
                         .tag(0.10)
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Volume")
+                GlowText("Volume")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.volumeAdjustmentStep
                 ) {
-                    Text("1%")
+                    GlowText("1%")
                         .tag(0.01)
-                    Text("5%")
+                    GlowText("5%")
                         .tag(0.05)
-                    Text("10%")
+                    GlowText("10%")
                         .tag(0.10)
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
         }
         .frame(
             maxWidth: .infinity,
@@ -326,13 +335,13 @@ struct SettingsNowPlayingView: View {
     private var progressSection: some View {
         VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 0
         ) {
-            Text("Progress Bar")
+            GlowText("Progress Bar")
                 .font(.headline)
 
             HStack {
-                Text("Progress Save Mode")
+                GlowText("Progress Save Mode")
 
                 Spacer()
 
@@ -340,22 +349,22 @@ struct SettingsNowPlayingView: View {
                     "",
                     selection: $draft.progressSaveMode
                 ) {
-                    Text("Never")
+                    GlowText("Never")
                         .tag(
                             ProgressSaveMode.never
                         )
 
-                    Text("Every Second")
+                    GlowText("Every Second")
                         .tag(
                             ProgressSaveMode.everySecond
                         )
 
-                    Text("Every 5 Seconds")
+                    GlowText("Every 5 Seconds")
                         .tag(
                             ProgressSaveMode.everyFiveSeconds
                         )
 
-                    Text("Every 10 Seconds")
+                    GlowText("Every 10 Seconds")
                         .tag(
                             ProgressSaveMode.everyTenSeconds
                         )
@@ -363,6 +372,7 @@ struct SettingsNowPlayingView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
         }
         .frame(
             maxWidth: .infinity,
@@ -373,13 +383,13 @@ struct SettingsNowPlayingView: View {
     private var playlistSection: some View {
         VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 0
         ) {
-            Text("Playlists")
+            GlowText("Playlists")
                 .font(.headline)
 
             HStack {
-                Text("Allow Duplicate Tracks in Same Playlist")
+                GlowText("Allow Duplicate Tracks in Same Playlist")
                 Spacer()
                 Toggle(
                     "",
@@ -388,9 +398,10 @@ struct SettingsNowPlayingView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Enable ESC Navigation")
+                GlowText("Enable ESC Navigation")
                 Spacer()
                 Toggle(
                     "",
@@ -399,12 +410,13 @@ struct SettingsNowPlayingView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             Button("Delete All Playlists", role: .destructive) {
                 showDeletePlaylistsAlert = true
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
+            .modifier(EnhancedDestructiveButtonChrome())
+            .offset(y: 1)
         }
         .frame(
             maxWidth: .infinity,
@@ -415,7 +427,11 @@ struct SettingsNowPlayingView: View {
     // MARK: - Actions
 
     private func restoreDraftIfNeeded() {
-        draft = appController.settings
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            draft = appController.settings
+        }
     }
 
     private func resetDraft() {

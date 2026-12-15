@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Carbon
 
 struct SettingsOthersView: View {
     @State private var showSupportedFormatsInfo = false
@@ -43,13 +44,19 @@ struct SettingsOthersView: View {
         .onChange(of: appController.settings.screenEffectEnabled) { _, enabled in
             draft.screenEffectEnabled = enabled
         }
+        .onAppear {
+            configureColorPanelAppearance()
+        }
+        .onChange(of: appController.isEnhancedAnimationEnabled) { _, _ in
+            configureColorPanelAppearance()
+        }
     }
 
     // MARK: - Header
 
     private var header: some View {
         HStack {
-            Text("Others")
+            GlowText("Others")
                 .font(.headline)
 
             Spacer()
@@ -57,58 +64,54 @@ struct SettingsOthersView: View {
             Button("Reset") {
                 resetDraft()
             }
+            .modifier(EnhancedToolbarButtonChrome())
 
             Button("Cancel") {
                 cancelChanges()
             }
+            .modifier(EnhancedToolbarButtonChrome())
 
             Button("Save") {
                 saveChanges()
             }
+            .modifier(EnhancedToolbarButtonChrome())
         }
         .padding()
+        .foregroundStyle(appController.isEnhancedAnimationEnabled ? Color.white : Color.primary)
+        .tint(appController.isEnhancedAnimationEnabled ? Color.white : nil)
     }
 
     // MARK: - Content
 
     private var content: some View {
         ScrollView {
-            VStack(
-                alignment: .leading,
-                spacing: 48
-            ) {
-                keybindsSection
-
-                bpmKeySection
-
-                screenEffectSection
-
-                accessibilitySection
-
-                userDataSection
-
-                infoSection
-
-                supportSection
-            }
-            .frame(
-                maxWidth: .infinity,
-                alignment: .topLeading
-            )
+            SettingsTransitionList(sections: [
+                SettingsTransitionSection(id: "keybinds", content: AnyView(keybindsSection)),
+                SettingsTransitionSection(id: "animation", content: AnyView(animationSection)),
+                SettingsTransitionSection(id: "bpm-key", content: AnyView(bpmKeySection)),
+                SettingsTransitionSection(id: "screen-effect", content: AnyView(screenEffectSection)),
+                SettingsTransitionSection(id: "accessibility", content: AnyView(accessibilitySection)),
+                SettingsTransitionSection(id: "diagnostics", content: AnyView(diagnosticsSection)),
+                SettingsTransitionSection(id: "user-data", content: AnyView(userDataSection)),
+                SettingsTransitionSection(id: "info", content: AnyView(infoSection)),
+                SettingsTransitionSection(id: "support", content: AnyView(supportSection))
+            ])
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .padding()
+            .background(GlowLaserScrollViewBridge())
         }
     }
 
     private var keybindsSection: some View {
         VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 0
         ) {
-            Text("Keybinds")
+            GlowText("Keybinds")
                 .font(.headline)
 
             HStack {
-                Text("Enable Quick Keys")
+                GlowText("Enable Quick Keys")
                 Spacer()
                 Toggle(
                     "",
@@ -117,12 +120,13 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             Spacer()
-                .frame(height: 16)
+                .frame(height: 6)
 
             HStack {
-                Text(
+                GlowText(
                     "Enable Track Navigation (F7 / F9 — Previous / Next)"
                 )
                 Spacer()
@@ -133,9 +137,10 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Enable Advanced F7")
+                GlowText("Enable Advanced F7")
 
                 Button {
                     showF7RestartHelp = true
@@ -159,9 +164,10 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text(
+                GlowText(
                     "Enable Playback Control (F8 — Play / Pause)"
                 )
                 Spacer()
@@ -172,9 +178,10 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Enable Arrow Key Seeking (← / →)")
+                GlowText("Enable Arrow Key Seeking (← / →)")
                 Spacer()
                 Toggle(
                     "",
@@ -183,28 +190,30 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Seek Accuracy")
+                GlowText("Seek Accuracy")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.seekStep
                 ) {
                     ForEach(SeekStep.allCases, id: \.self) { step in
-                        Text(step.displayName)
+                        GlowText(step.displayName)
                             .tag(step)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             Spacer()
-                .frame(height: 16)
+                .frame(height: 6)
 
             HStack {
-                Text("Enable Adjustment Quick Key (Mouse 4 / Mouse 5)*")
+                GlowText("Enable Adjustment Quick Key (Mouse 4 / Mouse 5)*")
                 Spacer()
                 Toggle(
                     "",
@@ -213,9 +222,10 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Enable Adjustment Quick Key (Shift + Previous / Shift + Next)*")
+                GlowText("Enable Adjustment Quick Key (Shift + Previous / Shift + Next)*")
                 Spacer()
                 Toggle(
                     "",
@@ -224,9 +234,10 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Reverse Mouse Side Button")
+                GlowText("Reverse Mouse Side Button")
                 Spacer()
                 Toggle(
                     "",
@@ -235,24 +246,25 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack {
-                Text("Quick Key Adjustment Action")
+                GlowText("Quick Key Adjustment Action")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.mouseSideButtonAction
                 ) {
-                    Text("Track")
+                    GlowText("Track")
                         .tag(MouseSideButtonAction.track)
-                    Text("Pitch")
+                    GlowText("Pitch")
                         .tag(MouseSideButtonAction.pitch)
-                    Text("Speed")
+                    GlowText("Speed")
                         .tag(
                             MouseSideButtonAction.speed
                         )
 
-                    Text("Volume")
+                    GlowText("Volume")
                         .tag(
                             MouseSideButtonAction.volume
                         )
@@ -260,6 +272,7 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
         }
         .frame(
             maxWidth: .infinity,
@@ -268,16 +281,173 @@ struct SettingsOthersView: View {
     }
 
 
+    private var animationSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GlowText("Animation")
+                .font(.headline)
+                .padding(.bottom, 10)
 
+            HStack {
+                GlowText("Enable Animation")
+                Spacer()
+                Toggle("", isOn: $draft.enableAnimation)
+                    .labelsHidden()
+                    .frame(width: 160)
+            }
+            .settingsListRow()
 
+            HStack(alignment: .center) {
+                GlowText("Toggle Shortcut")
+                Spacer()
+                ScreenEffectHotKeyCaptureField(
+                    keyLabel: (draft.animationTriggerShift ? "⇧ + " : "")
+                        + draft.animationTriggerKeyLabel,
+                    onCapture: { code, label, shift in
+                        guard !(code == draft.screenEffectTriggerKeyCode
+                            && shift == draft.screenEffectTriggerShift) else {
+                            NSSound.beep()
+                            return
+                        }
+                        draft.animationTriggerKeyCode = code
+                        draft.animationTriggerKeyLabel = label
+                        draft.animationTriggerShift = shift
+                    },
+                    onCancel: {}
+                )
+                .frame(width: 220, height: 32)
+            }
+            .settingsListRow()
+
+            HStack {
+                GlowText("Enable Liquid Glass")
+                Spacer()
+                Toggle("", isOn: $draft.enableLiquidGlass)
+                    .labelsHidden()
+                    .frame(width: 160)
+            }
+            .settingsListRow()
+
+            HStack {
+                GlowText("Theme Color")
+                Spacer()
+                Button("Reset") { draft.animationThemeColorHex = 0x101020 }
+                    .modifier(EnhancedCapsuleButtonChrome())
+                ColorPicker("", selection: themeColorBinding, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 150)
+                    .padding(appController.isEnhancedAnimationEnabled ? 4 : 0)
+                    .background {
+                        if appController.isEnhancedAnimationEnabled {
+                            RoundedRectangle(cornerRadius: 6).fill(Color.black)
+                        }
+                    }
+                    .overlay {
+                        if appController.isEnhancedAnimationEnabled {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Color.white.opacity(0.92), lineWidth: 0.85)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+            .settingsListRow()
+
+            HStack {
+                GlowText("UI Secondary Color")
+                Spacer()
+                Button("Reset") { draft.animationGlowColorHex = 0xFFF0D0 }
+                    .modifier(EnhancedCapsuleButtonChrome())
+                ColorPicker("", selection: glowColorBinding, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 150)
+                    .padding(appController.isEnhancedAnimationEnabled ? 4 : 0)
+                    .background {
+                        if appController.isEnhancedAnimationEnabled {
+                            RoundedRectangle(cornerRadius: 6).fill(Color.black)
+                        }
+                    }
+                    .overlay {
+                        if appController.isEnhancedAnimationEnabled {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Color.white.opacity(0.92), lineWidth: 0.85)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+            .settingsListRow()
+
+            HStack {
+                GlowText("Glow Color")
+                Spacer()
+                Button("Reset") { draft.animationSpotlightColorHex = 0x404060 }
+                    .modifier(EnhancedCapsuleButtonChrome())
+                ColorPicker("", selection: spotlightColorBinding, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 150)
+                    .padding(appController.isEnhancedAnimationEnabled ? 4 : 0)
+                    .background {
+                        if appController.isEnhancedAnimationEnabled {
+                            RoundedRectangle(cornerRadius: 6).fill(Color.black)
+                        }
+                    }
+                    .overlay {
+                        if appController.isEnhancedAnimationEnabled {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(Color.white.opacity(0.92), lineWidth: 0.85)
+                                .allowsHitTesting(false)
+                        }
+                    }
+            }
+            .settingsListRow()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func configureColorPanelAppearance() {
+        let panel = NSColorPanel.shared
+        panel.appearance = nil
+        panel.backgroundColor = .windowBackgroundColor
+        panel.contentView?.wantsLayer = true
+        panel.contentView?.layer?.backgroundColor = nil
+
+        let frameView = panel.contentView?.superview
+        frameView?.wantsLayer = true
+        if appController.isEnhancedAnimationEnabled {
+            frameView?.layer?.borderColor = NSColor.white.cgColor
+            frameView?.layer?.borderWidth = 1
+        } else {
+            frameView?.layer?.borderColor = nil
+            frameView?.layer?.borderWidth = 0
+        }
+    }
+
+    private var themeColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(rgbHex: draft.animationThemeColorHex) },
+            set: { draft.animationThemeColorHex = $0.rgbHex }
+        )
+    }
+
+    private var glowColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(rgbHex: draft.animationGlowColorHex) },
+            set: { draft.animationGlowColorHex = $0.rgbHex }
+        )
+    }
+
+    private var spotlightColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(rgbHex: draft.animationSpotlightColorHex) },
+            set: { draft.animationSpotlightColorHex = $0.rgbHex }
+        )
+    }
 
     private var bpmKeySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("BPM & Key")
+        VStack(alignment: .leading, spacing: 0) {
+            GlowText("BPM & Key")
                 .font(.headline)
 
             HStack {
-                Text("Enable BPM & Key")
+                GlowText("Enable BPM & Key")
                 Spacer()
                 Toggle(
                     "",
@@ -294,9 +464,10 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Analyze the current track for musical key and beat information.")
+                GlowText("Analyze the current track for musical key and beat information.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -306,9 +477,9 @@ struct SettingsOthersView: View {
                 .buttonStyle(.plain)
                 .popover(isPresented: $showBPMKeyInfo) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("BPM & Key Analysis").font(.headline)
-                        Text("Uses Essentia (RhythmExtractor2013 and KeyExtractor) to analyze the current track's tempo, beat positions, and musical key.")
-                        Text("Analysis may require additional memory. Enable this feature according to your needs.")
+                        GlowText("BPM & Key Analysis").font(.headline)
+                        GlowText("Uses Essentia (RhythmExtractor2013 and KeyExtractor) to analyze the current track's tempo, beat positions, and musical key.")
+                        GlowText("Analysis may require additional memory. Enable this feature according to your needs.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(16)
@@ -321,11 +492,11 @@ struct SettingsOthersView: View {
 
     private var screenEffectSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Screen Effect")
+            GlowText("Screen Effect")
                 .font(.headline)
 
             HStack {
-                Text("Show effect toggle state in Current Playing tab")
+                GlowText("Show effect toggle state in Current Playing tab")
                 Spacer()
                 Toggle(
                     "",
@@ -334,58 +505,61 @@ struct SettingsOthersView: View {
                 .labelsHidden()
                 .frame(width: 160)
             }
+            .settingsListRow()
 
             Divider()
 
             HStack {
-                Text("Beat Rate Multiplier")
+                GlowText("Beat Rate Multiplier")
                 Spacer()
                 Picker(
                     "",
                     selection: $draft.screenEffectBeatRateMultiplier
                 ) {
                     ForEach(SettingsState.screenEffectBeatRateOptions, id: \.self) { multiplier in
-                        Text(String(format: "%.3f×", multiplier))
+                        GlowText(String(format: "%.3f×", multiplier))
                             .tag(multiplier)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 180)
             }
+            .settingsListRow()
 
             numericSettingRow(
                 title: "Red Channel Multiplier",
                 value: $draft.screenEffectRedMultiplier,
                 range: 0.0...1.0,
-                precision: 2,
+                precision: 5,
                 suffix: "×",
-                step: 0.01
+                step: 0.00125
             )
 
             numericSettingRow(
                 title: "Green Channel Multiplier",
                 value: $draft.screenEffectGreenMultiplier,
                 range: 0.0...1.0,
-                precision: 2,
+                precision: 5,
                 suffix: "×",
-                step: 0.01
+                step: 0.00125
             )
 
             numericSettingRow(
                 title: "Blue Channel Multiplier",
                 value: $draft.screenEffectBlueMultiplier,
                 range: 0.0...1.0,
-                precision: 2,
+                precision: 5,
                 suffix: "×",
-                step: 0.01
+                step: 0.00125
             )
 
             numericSettingRow(
                 title: "Pulse Strength",
                 value: $draft.screenEffectStrength,
                 range: 0.5...2.5,
-                precision: 2,
-                suffix: "×"
+                precision: 5,
+                suffix: "×",
+                step: 0.00125
             )
 
             durationSettingRow(
@@ -407,12 +581,17 @@ struct SettingsOthersView: View {
             )
 
             HStack(alignment: .center) {
-                Text("Trigger Key")
+                GlowText("Trigger Key")
                 Spacer()
                 ScreenEffectHotKeyCaptureField(
                     keyLabel: (draft.screenEffectTriggerShift ? "⇧ + " : "")
                         + draft.screenEffectTriggerKeyLabel,
                     onCapture: { code, label, shift in
+                        guard !(code == draft.animationTriggerKeyCode
+                            && shift == draft.animationTriggerShift) else {
+                            NSSound.beep()
+                            return
+                        }
                         draft.screenEffectTriggerKeyCode = code
                         draft.screenEffectTriggerKeyLabel = label
                         draft.screenEffectTriggerShift = shift
@@ -435,9 +614,10 @@ struct SettingsOthersView: View {
             title: title,
             value: value,
             range: range,
-            precision: 1,
+            precision: 3,
             suffix: " s",
-            step: 0.1
+            step: 0.125,
+            visualUnit: 0.25
         )
     }
 
@@ -447,7 +627,8 @@ struct SettingsOthersView: View {
         range: ClosedRange<Double>,
         precision: Int,
         suffix: String,
-        step: Double = 0.01
+        step: Double = 0.0025,
+        visualUnit: Double? = nil
     ) -> some View {
         let steppedValue = Binding<Double>(
             get: { value.wrappedValue },
@@ -461,7 +642,7 @@ struct SettingsOthersView: View {
         )
 
         return HStack {
-            Text(title)
+            GlowText(title)
             Spacer()
             NumericSettingTextField(
                 value: value,
@@ -469,9 +650,22 @@ struct SettingsOthersView: View {
                 precision: precision,
                 suffix: suffix
             )
-            Slider(value: steppedValue, in: range)
-                .frame(width: 180)
+            WakeSlider(
+                value: steppedValue,
+                in: range,
+                step: step,
+                visualUnit: visualUnit ?? ((range.upperBound - range.lowerBound) / 48),
+                accessibilityLabel: title
+            )
+            .overlay {
+                if !appController.isEnhancedAnimationEnabled {
+                    ShiftSliderFineAdjustment(value: value, range: range, step: step)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: 180)
         }
+            .settingsListRow()
     }
 
     private var accessibilitySection: some View {
@@ -479,21 +673,21 @@ struct SettingsOthersView: View {
             alignment: .leading,
             spacing: 10
         ) {
-            Text("Permissions")
+            GlowText("Permissions")
                 .font(.headline)
 
             HStack {
-                Text("Accessibility")
+                GlowText("Accessibility")
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(appController.keybindManager.accessibilityListenerStatus)
+                    GlowText(appController.keybindManager.accessibilityListenerStatus)
                         .foregroundStyle(
                             appController.keybindManager.isEventTapActive
                                 ? .green
                                 : .secondary
                         )
                     if let description = appController.keybindManager.accessibilityRequirementDescription {
-                        Text(description)
+                        GlowText(description)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -508,6 +702,7 @@ struct SettingsOthersView: View {
                     appController.keybindManager.openAccessibilitySettings()
                 }
             }
+            .settingsListRow()
         }
         .frame(
             maxWidth: .infinity,
@@ -520,24 +715,44 @@ struct SettingsOthersView: View {
             alignment: .leading,
             spacing: 12
         ) {
-            Text("Advanced F7")
+            GlowText("Advanced F7")
                 .font(.headline)
 
-            Text("When enabled, F7 uses the current playback position to decide whether to restart the current track or switch to the previous track.")
+            GlowText("When enabled, F7 uses the current playback position to decide whether to restart the current track or switch to the previous track.")
 
-            Text("Behavior")
+            GlowText("Behavior")
                 .font(.subheadline.weight(.semibold))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("• 10 seconds or less: switch to the previous track.")
-                Text("• More than 10 seconds: restart the current track from the beginning.")
+                GlowText("• 10 seconds or less: switch to the previous track.")
+                GlowText("• More than 10 seconds: restart the current track from the beginning.")
             }
 
-            Text("When disabled, F7 follows the normal previous-track behavior.")
+            GlowText("When disabled, F7 follows the normal previous-track behavior.")
                 .foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(width: 360)
+    }
+
+    private var diagnosticsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GlowText("Diagnostics")
+                .font(.headline)
+            GlowText("A lightweight probe records process memory, system memory-pressure events, pointer-update activity, and audio mixer tap timing. It does not record audio content.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                GlowText("Audio Diagnostics Log")
+                Spacer()
+                Button("Open Log") {
+                    AudioDiagnosticsProbe.shared.openLog()
+                }
+                .modifier(EnhancedToolbarButtonChrome())
+            }
+            .settingsListRow()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var userDataSection: some View {
@@ -545,10 +760,10 @@ struct SettingsOthersView: View {
             alignment: .leading,
             spacing: 10
         ) {
-            Text("User Data")
+            GlowText("User Data")
                 .font(.headline)
 
-            Text(
+            GlowText(
                 "Permanently removes saved playback state, library data, history, playlists, recent folders, pitch cycles, and user settings."
             )
             .foregroundStyle(.secondary)
@@ -556,8 +771,8 @@ struct SettingsOthersView: View {
             Button("Delete All User Data", role: .destructive) {
                 showDeleteAllUserDataAlert = true
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
+            .modifier(EnhancedDestructiveButtonChrome())
+            .offset(y: 1)
         }
         .frame(
             maxWidth: .infinity,
@@ -575,7 +790,7 @@ struct SettingsOthersView: View {
             Button("Cancel", role: .cancel) {
             }
         } message: {
-            Text(
+            GlowText(
                 "This will permanently remove all saved user data and restore Audio Player to its default state."
             )
         }
@@ -583,9 +798,9 @@ struct SettingsOthersView: View {
 
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Support Me")
+            GlowText("Support Me")
                 .font(.headline)
-            Text("For feedback, questions, or support, you can contact me at:")
+            GlowText("For feedback, questions, or support, you can contact me at:")
                 .foregroundStyle(.secondary)
             Button {
                 copySupportEmail()
@@ -595,7 +810,7 @@ struct SettingsOthersView: View {
             .buttonStyle(.borderless)
             .overlay(alignment: .bottomTrailing) {
                 if showCopiedToast {
-                    Text("Copied to Clipboard")
+                    GlowText("Copied to Clipboard")
                         .font(.callout)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -610,16 +825,16 @@ struct SettingsOthersView: View {
 
     private var projectLicenseNotice: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Audio Player — Open Source License")
+            GlowText("Audio Player — Open Source License")
                 .font(.headline)
 
-            Text("Copyright © 2026 HKplayer-gif. Modified on November 12, 2026.")
+            GlowText("Copyright © 2026 HKplayer-gif. Modified on November 12, 2026.")
 
-            Text("Audio Player v4.51.4 and later are distributed under the GNU Affero General Public License, version 3 (AGPL-3.0-only).")
+            GlowText("Audio Player v4.51.4 and later are distributed under the GNU Affero General Public License, version 3 (AGPL-3.0-only).")
 
-            Text("You may redistribute and modify this program under the terms of the AGPL-3.0. The program is provided without warranty, to the extent permitted by law.")
+            GlowText("You may redistribute and modify this program under the terms of the AGPL-3.0. The program is provided without warranty, to the extent permitted by law.")
 
-            Text("The corresponding source code and build materials are available from the Audio Player GitHub repository.")
+            GlowText("The corresponding source code and build materials are available from the Audio Player GitHub repository.")
 
             Button("Open Full AGPL-3.0 License") {
                 openProjectLicense()
@@ -643,34 +858,34 @@ struct SettingsOthersView: View {
 
     private var thirdPartyCreditsInfo: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Third-Party Audio Components")
+            GlowText("Third-Party Audio Components")
                 .font(.headline)
 
-            Text("SoundTouch")
+            GlowText("SoundTouch")
                 .font(.subheadline.weight(.semibold))
-            Text("SoundTouch by Olli Parviainen. Licensed under the GNU Lesser General Public License, version 2.1 (LGPL-2.1).")
+            GlowText("SoundTouch by Olli Parviainen. Licensed under the GNU Lesser General Public License, version 2.1 (LGPL-2.1).")
             Link("SoundTouch project", destination: URL(string: "https://www.surina.net/soundtouch/")!)
 
             Divider()
 
-            Text("Essentia")
+            GlowText("Essentia")
                 .font(.subheadline.weight(.semibold))
-            Text("Essentia 2.1_beta5. Audio analysis for musical key, BPM, and beat timestamps. Licensed under GNU AGPL-3.0.")
+            GlowText("Essentia 2.1_beta5. Audio analysis for musical key, BPM, and beat timestamps. Licensed under GNU AGPL-3.0.")
             Link("Essentia source", destination: URL(string: "https://github.com/MTG/essentia")!)
 
             Divider()
 
-            Text("FFmpeg")
+            GlowText("FFmpeg")
                 .font(.subheadline.weight(.semibold))
-            Text("FFmpeg 9.0.2. Audio codec backend. This bundled build enables GPL components and is licensed under GNU GPL-3.0-or-later.")
+            GlowText("FFmpeg 9.0.2. Audio codec backend. This bundled build enables GPL components and is licensed under GNU GPL-3.0-or-later.")
             Link("FFmpeg source", destination: URL(string: "https://ffmpeg.org/")!)
 
             Divider()
 
-            Text("Signalsmith Stretch")
+            GlowText("Signalsmith Stretch")
                 .font(.subheadline.weight(.semibold))
-            Text("Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Copyright © 2022. MIT License.")
-            Text("Signalsmith Linear dependency by Signalsmith Audio. Copyright © 2025. MIT License.")
+            GlowText("Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Copyright © 2022. MIT License.")
+            GlowText("Signalsmith Linear dependency by Signalsmith Audio. Copyright © 2025. MIT License.")
             Link("Signalsmith Stretch source", destination: URL(string: "https://github.com/Signalsmith-Audio/signalsmith-stretch")!)
 
         }
@@ -679,37 +894,37 @@ struct SettingsOthersView: View {
 
     private var supportedFormatsInfo: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Supported Audio Formats")
+            GlowText("Supported Audio Formats")
                 .font(.headline)
 
-            Text("Playback / Library")
+            GlowText("Playback / Library")
                 .font(.subheadline.weight(.semibold))
 
-            Text("MP3 (.mp3) — MPEG Layer III")
-            Text("WAV (.wav) — Waveform Audio File Format")
-            Text("FLAC (.flac) — Free Lossless Audio Codec")
-            Text("OGG (.ogg) — Ogg container")
-            Text("M4A (.m4a) — MPEG-4 audio")
-            Text("AAC (.aac) — AAC audio")
-            Text("AIFF (.aiff) — Audio Interchange File Format")
+            GlowText("MP3 (.mp3) — MPEG Layer III")
+            GlowText("WAV (.wav) — Waveform Audio File Format")
+            GlowText("FLAC (.flac) — Free Lossless Audio Codec")
+            GlowText("OGG (.ogg) — Ogg container")
+            GlowText("M4A (.m4a) — MPEG-4 audio")
+            GlowText("AAC (.aac) — AAC audio")
+            GlowText("AIFF (.aiff) — Audio Interchange File Format")
 
             Divider()
 
-            Text("Export")
+            GlowText("Export")
                 .font(.subheadline.weight(.semibold))
 
-            Text(
+            GlowText(
                 "WAV, AIFF, M4A (AAC), MP3, FLAC, OGG (Vorbis), and AAC are available for export. WAV, AIFF, and M4A use native Apple encoding. MP3, FLAC, OGG (Vorbis), and raw AAC use the FFmpeg codec backend when FFmpeg is available."
             )
             .foregroundStyle(.secondary)
 
-            Text(
+            GlowText(
                 "If FFmpeg is not bundled with this build, it must be available on the Mac for MP3, FLAC, OGG, and raw AAC export."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            Text(
+            GlowText(
                 "The playback list and export formats are separate: a format being playable does not automatically mean it can be exported."
             )
             .font(.caption)
@@ -718,23 +933,29 @@ struct SettingsOthersView: View {
         .frame(width: 360, alignment: .leading)
     }
 
+    private var appVersionDisplay: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return version.map { "v\($0)" } ?? "Development"
+    }
+
     private var infoSection: some View {
         VStack(
             alignment: .leading,
-            spacing: 10
+            spacing: 0
         ) {
-            Text("Info")
+            GlowText("Info")
                 .font(.headline)
 
             HStack {
-                Text("Version")
+                GlowText("Version")
                 Spacer()
-                Text("v26.12.13")
+                GlowText(appVersionDisplay)
                     .foregroundStyle(.secondary)
             }
+            .settingsListRow()
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Supported Audio Formats")
+                GlowText("Supported Audio Formats")
                 Spacer()
 
                 Button {
@@ -750,7 +971,7 @@ struct SettingsOthersView: View {
             }
 
             HStack(alignment: .firstTextBaseline) {
-                Text("Third-Party Audio Components")
+                GlowText("Third-Party Audio Components")
                 Spacer()
                 Button {
                     showThirdPartyCredits = true
@@ -765,7 +986,7 @@ struct SettingsOthersView: View {
             }
 
             HStack(alignment: .firstTextBaseline) {
-                Text("Open Source License")
+                GlowText("Open Source License")
                 Spacer()
                 Button {
                     showProjectLicenseNotice = true
@@ -808,7 +1029,11 @@ struct SettingsOthersView: View {
     // MARK: - Actions
 
     private func restoreDraftIfNeeded() {
-        draft = appController.settings
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            draft = appController.settings
+        }
     }
 
     private func resetDraft() {
@@ -855,7 +1080,7 @@ private struct NumericSettingTextField: View {
                     if !isFocused { synchronizeText() }
                 }
 
-            Text(suffix)
+            GlowText(suffix)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }

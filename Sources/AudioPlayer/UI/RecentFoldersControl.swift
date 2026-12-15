@@ -27,6 +27,7 @@ struct RecentFoldersControl: View {
                 systemImage: "clock.arrow.circlepath"
             )
         }
+        .modifier(EnhancedToolbarButtonChrome())
         .popover(
             isPresented: $isPresented,
             arrowEdge: .bottom
@@ -144,7 +145,7 @@ private struct RecentFolderRow: View {
 
                 Image(systemName: "folder")
 
-                Text(entry.url.lastPathComponent)
+                GlowText(entry.url.lastPathComponent)
                     .lineLimit(1)
                     .truncationMode(.tail)
 
@@ -228,7 +229,7 @@ private struct ChooseFolderRow: View {
 
                 Image(systemName: "folder")
 
-                Text("Choose Folder")
+                GlowText("Choose Folder")
 
                 Spacer()
             }

@@ -17,6 +17,8 @@ struct LibraryRow: View {
     let onActivate: () -> Void
 
     @State private var isHovered = false
+    @Environment(AppController.self) private var appController
+    private var appControllerAnimationEnabled: Bool { appController.isEnhancedAnimationEnabled }
 
     init(
         title: String,
@@ -63,8 +65,10 @@ struct LibraryRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 24)
 
-            Text(title)
-                .lineLimit(1)
+            ShinyTextLabel(
+                text: title,
+                isHovered: isHovered
+            )
 
             Spacer()
         }
@@ -110,6 +114,16 @@ struct LibraryRow: View {
                 }
             }
         }
+        .overlay {
+            if appControllerAnimationEnabled && isHovered {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(EnhancedPalette.edgeGlow.opacity(0.78), lineWidth: 0.75)
+                    .shadow(color: EnhancedPalette.edgeGlow.opacity(0.34), radius: 4)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .onHover { hovering in
 
             guard isInteractionEnabled else {
@@ -122,6 +136,15 @@ struct LibraryRow: View {
     }
 
     private var backgroundColor: Color {
+        if appController.isEnhancedAnimationEnabled {
+            if isActivated || isSelected {
+                return EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
+            }
+            if isHovered {
+                return EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+            }
+            return Color.clear
+        }
 
         if isActivated {
             return Color.secondary.opacity(0.50)

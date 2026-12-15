@@ -28,6 +28,7 @@ struct SortControl<Value: Hashable>: View {
                 systemImage: "arrow.up.arrow.down"
             )
         }
+        .modifier(EnhancedToolbarButtonChrome())
         .popover(
             isPresented: $isPresented,
             arrowEdge: .bottom
@@ -106,7 +107,7 @@ private struct SortOptionRow<Value: Hashable>: View {
 
             HStack {
 
-                Text(title)
+                GlowText(title)
 
                 Spacer()
 

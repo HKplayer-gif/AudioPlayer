@@ -1,11 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
-VERSION="${VERSION:-26.12.13}"
-BUILD_NUMBER="${BUILD_NUMBER:-$VERSION}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="${VERSION:-$(cat "$ROOT/VERSION")}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "ERROR: VERSION must use major.minor.patch format (got: $VERSION)." >&2
+    exit 2
+fi
+BUILD_NUMBER="${BUILD_NUMBER:-$(printf '%s' "$VERSION" | tr -d '.')}"
 APP_NAME="Audio Player"
 BUNDLE_ID="com.audioplayer"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUTPUT_DIR="${OUTPUT_DIR:-$HOME/Downloads}"
 FFMPEG_RUNTIME_DIR="${FFMPEG_RUNTIME_DIR:-}"
 STAGING_DIR="$OUTPUT_DIR/.AudioPlayer-v${VERSION}-staging"
@@ -22,7 +26,6 @@ if [[ ! -f "$ROOT/AudioPlayer.icns" ]]; then
     echo "ERROR: App icon missing from $ROOT/AudioPlayer.icns" >&2
     exit 2
 fi
-
 cd "$ROOT"
 "$ROOT/Scripts/build-essentia.sh"
 swift build -c release
@@ -140,7 +143,8 @@ if find "$APP_DIR" -type f \( -name 'python' -o -name 'python3' -o -name 'libpyt
     exit 1
 fi
 
-# Ad-hoc signing permits local verification but is not Developer ID notarization.
+# Local preview signing: ad-hoc signature, matching the previous v26.12.13-era test packaging flow.
+# This is suitable for local testing, but does not provide Developer ID trust or notarization.
 codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
@@ -160,6 +164,7 @@ trap cleanup_mount EXIT
 hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT_DIR" "$DMG_PATH" >/dev/null
 MOUNTED_APP="$MOUNT_DIR/${APP_NAME}.app"
 [[ -d "$MOUNTED_APP" ]] || { echo "ERROR: App bundle missing from mounted DMG." >&2; exit 5; }
+codesign --verify --deep --strict "$MOUNTED_APP"
 [[ -L "$MOUNT_DIR/Applications" ]] || { echo "ERROR: Applications shortcut missing from mounted DMG." >&2; exit 5; }
 [[ -f "$MOUNTED_APP/Contents/Resources/AudioPlayer.icns" ]] || { echo "ERROR: App icon missing from mounted DMG." >&2; exit 5; }
 [[ -x "$MOUNTED_APP/Contents/Resources/ffmpeg" ]] || { echo "ERROR: Bundled FFmpeg missing from mounted DMG." >&2; exit 5; }
@@ -189,8 +194,8 @@ if find "$APP_DIR" \( -name "User Data" -o -name "User Settings.json" -o -name "
 fi
 
 shasum -a 256 "$DMG_PATH" > "$DMG_PATH.sha256"
-echo "Release DMG created: $DMG_PATH"
+echo "DMG created: $DMG_PATH"
 echo "Checksum: $DMG_PATH.sha256"
 echo "App bundle: $APP_DIR"
 echo "Bundle ID: $BUNDLE_ID | Version: $VERSION | Build: $BUILD_NUMBER"
-echo "Note: ad-hoc signed; Developer ID signing/notarization is not configured."
+echo "Signature: ad-hoc (local preview; no Developer ID or notarization)"

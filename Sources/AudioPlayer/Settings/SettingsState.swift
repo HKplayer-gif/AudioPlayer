@@ -33,6 +33,15 @@ struct SettingsState: Codable, Equatable {
 
     var playerUI: PlayerUIStyle
 
+    var enableAnimation: Bool
+    var animationTriggerKeyCode: UInt32
+    var animationTriggerKeyLabel: String
+    var animationTriggerShift: Bool
+    var enableLiquidGlass: Bool
+    var animationThemeColorHex: UInt32
+    var animationGlowColorHex: UInt32
+    var animationSpotlightColorHex: UInt32
+
     var speedFixEnabled: Bool
 
     var progressSaveMode: ProgressSaveMode
@@ -88,6 +97,15 @@ struct SettingsState: Codable, Equatable {
         0.125, 0.25, 0.5, 1.0, 2.0, 4.0
     ]
 
+    private static func normalizedScreenEffectDuration(
+        _ value: Double,
+        maximum: Double
+    ) -> Double {
+        let bounded = min(max(value, 0.0), maximum)
+        let stepped = (bounded / 0.125).rounded() * 0.125
+        return bounded > 0 && stepped == 0 ? 0.125 : min(stepped, maximum)
+    }
+
     static let `default` = SettingsState(
         playbackProcessingMode: .processed,
         audioProcessingAlgorithm: .systemTimePitch,
@@ -117,8 +135,8 @@ struct SettingsState: Codable, Equatable {
         screenEffectEnabled: false,
         showEffectToggleStateInCurrentPlayingTab: true,
         screenEffectStrength: 1.1,
-        screenEffectHoldDuration: 0.1,
-        screenEffectFadeInDuration: 0.1,
+        screenEffectHoldDuration: 0.25,
+        screenEffectFadeInDuration: 0.25,
         screenEffectFadeOutDuration: 0.5,
         screenEffectBeatRateMultiplier: 1.0,
         screenEffectRedMultiplier: 1.0,
@@ -134,6 +152,14 @@ struct SettingsState: Codable, Equatable {
         case audioProcessingAlgorithm
         case trackGap
         case playerUI
+        case enableAnimation
+        case animationTriggerKeyCode
+        case animationTriggerKeyLabel
+        case animationTriggerShift
+        case enableLiquidGlass
+        case animationThemeColorHex
+        case animationGlowColorHex
+        case animationSpotlightColorHex
         case speedFixEnabled
         case progressSaveMode
         case historyCapacity
@@ -182,6 +208,14 @@ struct SettingsState: Codable, Equatable {
         audioProcessingAlgorithm: AudioProcessingAlgorithm,
         trackGap: TrackGap,
         playerUI: PlayerUIStyle = .classic,
+        enableAnimation: Bool = false,
+        animationTriggerKeyCode: UInt32 = 25,
+        animationTriggerKeyLabel: String = "9",
+        animationTriggerShift: Bool = false,
+        enableLiquidGlass: Bool = true,
+        animationThemeColorHex: UInt32 = 0x101020,
+        animationGlowColorHex: UInt32 = 0xFFF0D0,
+        animationSpotlightColorHex: UInt32 = 0x404060,
         speedFixEnabled: Bool,
         progressSaveMode: ProgressSaveMode,
         historyCapacity: Int,
@@ -206,8 +240,8 @@ struct SettingsState: Codable, Equatable {
         screenEffectEnabled: Bool = false,
         showEffectToggleStateInCurrentPlayingTab: Bool = true,
         screenEffectStrength: Double = 1.1,
-        screenEffectHoldDuration: Double = 0.1,
-        screenEffectFadeInDuration: Double = 0.1,
+        screenEffectHoldDuration: Double = 0.25,
+        screenEffectFadeInDuration: Double = 0.25,
         screenEffectFadeOutDuration: Double = 0.5,
         screenEffectBeatRateMultiplier: Double = 1.0,
         screenEffectRedMultiplier: Double = 1.0,
@@ -221,6 +255,14 @@ struct SettingsState: Codable, Equatable {
         self.audioProcessingAlgorithm = audioProcessingAlgorithm
         self.trackGap = trackGap
         self.playerUI = playerUI
+        self.enableAnimation = enableAnimation
+        self.animationTriggerKeyCode = animationTriggerKeyCode
+        self.animationTriggerKeyLabel = animationTriggerKeyLabel
+        self.animationTriggerShift = animationTriggerShift
+        self.enableLiquidGlass = enableLiquidGlass
+        self.animationThemeColorHex = animationThemeColorHex & 0xFFFFFF
+        self.animationGlowColorHex = animationGlowColorHex & 0xFFFFFF
+        self.animationSpotlightColorHex = animationSpotlightColorHex & 0xFFFFFF
         self.speedFixEnabled = speedFixEnabled
         self.progressSaveMode = progressSaveMode
         self.historyCapacity = historyCapacity
@@ -245,9 +287,18 @@ struct SettingsState: Codable, Equatable {
         self.screenEffectEnabled = screenEffectEnabled && bpmKeyEnabled
         self.showEffectToggleStateInCurrentPlayingTab = showEffectToggleStateInCurrentPlayingTab
         self.screenEffectStrength = min(max(screenEffectStrength, 0.75), 2.0)
-        self.screenEffectHoldDuration = min(max((screenEffectHoldDuration * 10).rounded() / 10, 0.0), 10.0)
-        self.screenEffectFadeInDuration = min(max((screenEffectFadeInDuration * 10).rounded() / 10, 0.0), 1.0)
-        self.screenEffectFadeOutDuration = min(max((screenEffectFadeOutDuration * 10).rounded() / 10, 0.0), 10.0)
+        self.screenEffectHoldDuration = Self.normalizedScreenEffectDuration(
+            screenEffectHoldDuration,
+            maximum: 10.0
+        )
+        self.screenEffectFadeInDuration = Self.normalizedScreenEffectDuration(
+            screenEffectFadeInDuration,
+            maximum: 5.0
+        )
+        self.screenEffectFadeOutDuration = Self.normalizedScreenEffectDuration(
+            screenEffectFadeOutDuration,
+            maximum: 5.0
+        )
         self.screenEffectBeatRateMultiplier = Self.screenEffectBeatRateOptions.min {
             abs($0 - screenEffectBeatRateMultiplier) < abs($1 - screenEffectBeatRateMultiplier)
         } ?? 1.0
@@ -283,6 +334,19 @@ struct SettingsState: Codable, Equatable {
             PlayerUIStyle.self,
             forKey: .playerUI
         ) ?? .classic
+
+        enableAnimation = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .enableAnimation
+        ) ?? false
+        animationTriggerKeyCode = try container.decodeIfPresent(UInt32.self, forKey: .animationTriggerKeyCode) ?? 25
+        animationTriggerKeyLabel = try container.decodeIfPresent(String.self, forKey: .animationTriggerKeyLabel) ?? "9"
+        animationTriggerShift = try container.decodeIfPresent(Bool.self, forKey: .animationTriggerShift) ?? false
+        enableLiquidGlass = try container.decodeIfPresent(Bool.self, forKey: .enableLiquidGlass) ?? true
+        let decodedTheme = try container.decodeIfPresent(UInt32.self, forKey: .animationThemeColorHex) ?? 0x101020
+        animationThemeColorHex = decodedTheme == 0x101040 ? 0x101020 : decodedTheme & 0xFFFFFF
+        animationGlowColorHex = (try container.decodeIfPresent(UInt32.self, forKey: .animationGlowColorHex) ?? 0xFFF0D0) & 0xFFFFFF
+        animationSpotlightColorHex = (try container.decodeIfPresent(UInt32.self, forKey: .animationSpotlightColorHex) ?? 0x404060) & 0xFFFFFF
 
         speedFixEnabled = try container.decodeIfPresent(
             Bool.self,
@@ -415,20 +479,20 @@ struct SettingsState: Codable, Equatable {
             forKey: .screenEffectStrength
         ) ?? 1.1, 0.75), 2.0)
 
-        screenEffectHoldDuration = min(max(((try container.decodeIfPresent(
-            Double.self,
-            forKey: .screenEffectHoldDuration
-        ) ?? 0.1) * 10).rounded() / 10, 0.0), 10.0)
+        screenEffectHoldDuration = Self.normalizedScreenEffectDuration(
+            try container.decodeIfPresent(Double.self, forKey: .screenEffectHoldDuration) ?? 0.25,
+            maximum: 10.0
+        )
 
-        screenEffectFadeInDuration = min(max(((try container.decodeIfPresent(
-            Double.self,
-            forKey: .screenEffectFadeInDuration
-        ) ?? 0.1) * 10).rounded() / 10, 0.0), 1.0)
+        screenEffectFadeInDuration = Self.normalizedScreenEffectDuration(
+            try container.decodeIfPresent(Double.self, forKey: .screenEffectFadeInDuration) ?? 0.25,
+            maximum: 5.0
+        )
 
-        screenEffectFadeOutDuration = min(max(((try container.decodeIfPresent(
-            Double.self,
-            forKey: .screenEffectFadeOutDuration
-        ) ?? 0.5) * 10).rounded() / 10, 0.0), 10.0)
+        screenEffectFadeOutDuration = Self.normalizedScreenEffectDuration(
+            try container.decodeIfPresent(Double.self, forKey: .screenEffectFadeOutDuration) ?? 0.5,
+            maximum: 5.0
+        )
 
         let storedBeatRateMultiplier = try container.decodeIfPresent(
             Double.self,

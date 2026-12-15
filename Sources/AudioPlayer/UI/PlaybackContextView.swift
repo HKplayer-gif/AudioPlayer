@@ -5,7 +5,10 @@ struct PlaybackContextView: View {
     @Environment(AppController.self) private var appController
 
     private let rowHeight: CGFloat = 34
-    private let visibleRows = 5
+
+    private var visibleRows: Int {
+        5
+    }
 
     @State private var visualCenter: Double?
     @State private var queueIdentity: ObjectIdentifier?
@@ -32,7 +35,7 @@ struct PlaybackContextView: View {
                     }
                 )
             } else {
-                Text("No Playback Queue")
+                GlowText("No Playback Queue")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .frame(height: rowHeight * CGFloat(visibleRows))
@@ -42,6 +45,11 @@ struct PlaybackContextView: View {
             }
         }
         .frame(width: 220)
+        .modifier(SpotlightBorderBeam(
+            cornerRadius: 10,
+            tint: Color(rgbHex: appController.settings.animationGlowColorHex),
+            isEnabled: appController.isEnhancedAnimationEnabled
+        ))
         .onAppear {
             resetPosition()
         }
@@ -72,13 +80,15 @@ struct PlaybackContextView: View {
         return ObjectIdentifier(queue)
     }
 
+    private var contextSurfaceColor: Color {
+        appController.isEnhancedAnimationEnabled
+            ? EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex)
+            : Color(nsColor: .controlBackgroundColor)
+    }
+
     private var contextBackground: some View {
         RoundedRectangle(cornerRadius: 10)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-            }
+            .fill(contextSurfaceColor)
     }
 
     private func resetPosition() {
@@ -162,20 +172,22 @@ private struct PlaybackContextWindow: View {
         }
     }
 
+    private var contextSurfaceColor: Color {
+        appController.isEnhancedAnimationEnabled
+            ? EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex)
+            : Color(nsColor: .controlBackgroundColor)
+    }
+
     private var contextBackground: some View {
         RoundedRectangle(cornerRadius: 10)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-            }
+            .fill(contextSurfaceColor)
     }
 
     private var edgeFade: some View {
         VStack(spacing: 0) {
             LinearGradient(
                 colors: [
-                    Color(nsColor: .controlBackgroundColor),
+                    contextSurfaceColor,
                     Color.clear
                 ],
                 startPoint: .top,
@@ -188,7 +200,7 @@ private struct PlaybackContextWindow: View {
             LinearGradient(
                 colors: [
                     Color.clear,
-                    Color(nsColor: .controlBackgroundColor)
+                    contextSurfaceColor
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -223,6 +235,7 @@ private struct PlaybackContextRow: View {
     let onDoubleClick: () -> Void
 
     @State private var isHovered = false
+    @Environment(AppController.self) private var appController
 
     private var distance: Double {
         abs(Double(index) - visualCenter)
@@ -234,14 +247,14 @@ private struct PlaybackContextRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("◀")
+            GlowText("◀")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(markerOpacity)
                 .frame(width: 16)
                 .rotationEffect(.degrees(isActivated ? 180 : 0))
                 .animation(.easeInOut(duration: 0.22), value: isActivated)
 
-            Text(title)
+            GlowText(title)
                 .font(
                     .system(
                         size: fontSize,
@@ -255,7 +268,7 @@ private struct PlaybackContextRow: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity)
 
-            Text("▶")
+            GlowText("▶")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(markerOpacity)
                 .frame(width: 16)
@@ -295,6 +308,16 @@ private struct PlaybackContextRow: View {
     }
 
     private var backgroundColor: Color {
+        if appController.isEnhancedAnimationEnabled {
+            if isActivated || isSelected {
+                return EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
+            }
+            if isHovered {
+                return EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+            }
+            return Color.clear
+        }
+
         if isActivated {
             return Color.secondary.opacity(0.50)
         }

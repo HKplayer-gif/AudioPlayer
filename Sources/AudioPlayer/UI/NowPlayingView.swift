@@ -29,9 +29,12 @@ struct NowPlayingView: View {
     @State private var pitchCycleSaveErrorMessage: String?
 
     @State private var playbackProgress: PlaybackProgress
+    @State private var waveformAnalysis: WaveformAnalysis?
+    @State private var waveformAnalysisURL: URL?
     @State private var isSeeking = false
     @State private var seekPosition: Double = 0.0
     @State private var hoveredSection: NowPlayingSection?
+    @State private var isScreenEffectCardHovered = false
     @State private var coverImage: NSImage?
     @State private var currentTrack: Track?
     @State private var exportErrorMessage: String?
@@ -66,40 +69,41 @@ struct NowPlayingView: View {
         appController.isPitchCyclesPlaybackActive
     }
 
-    private var displayedBPMText: String {
-        guard let result = appController.bpmKeyAnalysisResult else {
-            return appController.bpmKeyAnalysisStatus.displayMessage
+    private var pitchAdjustmentStep: Double {
+        switch appController.settings.pitchAdjustmentAccuracy {
+        case .semitone: return 1.0
+        case .tenth: return 0.1
+        case .hundredth: return 0.01
         }
-
-        let speed = player.speed
-        let effectiveBPM = result.bpm * speed
-        if abs(speed - 1.0) < 0.0001 {
-            return String(format: "%.1f", result.bpm)
-        }
-        return String(format: "%.1f (%.1f)", effectiveBPM, result.bpm)
     }
+
+    private var pitchValueText: String {
+        let format: String
+        switch appController.settings.pitchAdjustmentAccuracy {
+        case .semitone: format = "%+.0f"
+        case .tenth: format = "%+.1f"
+        case .hundredth: format = "%+.2f"
+        }
+        return String(format: format, player.pitch)
+    }
+
 
     var body: some View {
         VStack(spacing: 0) {
 
-            HStack(spacing: 0) {
-
-                sectionButton(
-                    title: "Currently Playing",
-                    section: .currentlyPlaying
-                )
-
-                sectionButton(
-                    title: "Playlists",
-                    section: .playlists
-                )
-
-                sectionButton(
-                    title: "Pitch Cycles",
-                    section: .pitchCycles
-                )
+            JellyRadioBar(
+                options: [
+                    JellyRadioOption(value: NowPlayingSection.currentlyPlaying, title: "Current Playing"),
+                    JellyRadioOption(value: NowPlayingSection.playlists, title: "Playlists"),
+                    JellyRadioOption(value: NowPlayingSection.pitchCycles, title: "Pitch Cycles")
+                ],
+                selection: selectedSection,
+                isEnabled: appController.settings.enableLiquidGlass
+            ) { section in
+                selectedSection = section
             }
-            .padding()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
 
             Divider()
 
@@ -121,8 +125,21 @@ struct NowPlayingView: View {
             )
         }
         .navigationTitle("Now Playing")
+        .onAppear {
+            syncSpectrumMonitoring()
+        }
+        .onDisappear {
+            player.setSpectrumVisualizationActive(false)
+        }
         .onChange(of: selectedSection) { _, newSection in
             persistSection(newSection)
+            syncSpectrumMonitoring()
+        }
+        .onChange(of: appController.isApplicationActive) { _, _ in
+            syncSpectrumMonitoring()
+        }
+        .onChange(of: appController.isEnhancedAnimationEnabled) { _, _ in
+            syncSpectrumMonitoring()
         }
         .onChange(of: appController.playbackUIRefreshToken) { _, _ in
             updatePlaybackProgress()
@@ -146,9 +163,14 @@ struct NowPlayingView: View {
                 exportSuccessMessage = nil
             }
         } message: {
-            Text(exportErrorMessage ?? exportSuccessMessage ?? "")
+            GlowText(exportErrorMessage ?? exportSuccessMessage ?? "")
         }
         .task(id: player.currentTrackURL) {
+            playbackProgress.update(
+                position: player.currentPlaybackPosition,
+                duration: player.currentTrackDuration,
+                isPlaying: false
+            )
             await loadCurrentTrackMetadata()
 
             coverImage = nil
@@ -169,6 +191,51 @@ struct NowPlayingView: View {
                 NSImage(data: $0.data)
             }
         }
+        .task(id: waveformTaskID) {
+            guard let url = player.currentTrackURL else {
+                waveformAnalysis = nil
+                waveformAnalysisURL = nil
+                return
+            }
+
+            if waveformAnalysisURL != url {
+                waveformAnalysis = nil
+                waveformAnalysisURL = url
+            }
+            guard appController.isEnhancedAnimationEnabled else { return }
+
+            if let cached = WaveformAnalysisCache.shared.value(for: url) {
+                guard !Task.isCancelled, player.currentTrackURL == url else { return }
+                waveformAnalysis = cached
+                return
+            }
+
+            do {
+                let result = try await Task.detached(priority: .utility) {
+                    let analysis = try WaveformAnalyzer.analyze(url: url)
+                    await WaveformAnalysisCache.shared.insert(analysis, for: url)
+                    return analysis
+                }.value
+                guard !Task.isCancelled, player.currentTrackURL == url else { return }
+                waveformAnalysis = result
+            } catch is CancellationError {
+                return
+            } catch {
+                NSLog("Audio Player waveform analysis failed: %@", String(describing: error))
+            }
+        }
+    }
+
+    private var waveformTaskID: String {
+        "\(player.currentTrackURL?.absoluteString ?? "none")|\(appController.isEnhancedAnimationEnabled)"
+    }
+
+    private func syncSpectrumMonitoring() {
+        player.setSpectrumVisualizationActive(
+            selectedSection == .currentlyPlaying
+            && appController.isApplicationActive
+            && appController.isEnhancedAnimationEnabled
+        )
     }
 
     private func sectionButton(
@@ -185,7 +252,7 @@ struct NowPlayingView: View {
 
             selectedSection = section
         } label: {
-            Text(title)
+            GlowText(title)
                 .frame(
                     maxWidth: .infinity
                 )
@@ -195,13 +262,19 @@ struct NowPlayingView: View {
                         cornerRadius: 6
                     )
                     .fill(
-                        Color.primary.opacity(
-                            selectedSection == section
-                                ? 0.26
+                        appController.isEnhancedAnimationEnabled
+                            ? (selectedSection == section
+                                ? EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
                                 : hoveredSection == section
-                                    ? 0.14
-                                    : 0.07
-                        )
+                                    ? EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+                                    : EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex))
+                            : Color.primary.opacity(
+                                selectedSection == section
+                                    ? 0.26
+                                    : hoveredSection == section
+                                        ? 0.14
+                                        : 0.07
+                            )
                     )
                 )
                 .contentShape(
@@ -259,13 +332,14 @@ struct NowPlayingView: View {
                 .padding(.vertical, 2)
             }
         }
+        .background(GlowLaserScrollViewBridge())
     }
 
     private var pitchCyclesContent: some View {
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Base Pitch")
+                    GlowText("Base Pitch")
                         .font(.headline)
 
                     Spacer()
@@ -296,10 +370,9 @@ struct NowPlayingView: View {
                 .background {
                     RoundedRectangle(cornerRadius: 8)
                         .fill(
-                            Color(
-                                nsColor:
-                                    .controlBackgroundColor
-                            )
+                            appController.isEnhancedAnimationEnabled
+                                ? EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex)
+                                : Color(nsColor: .controlBackgroundColor)
                         )
                 }
                 .overlay {
@@ -315,7 +388,7 @@ struct NowPlayingView: View {
                 alignment: .leading,
                 spacing: 12
             ) {
-                Text("Offset")
+                GlowText("Offset")
                     .font(.headline)
 
                 HStack(spacing: 8) {
@@ -342,7 +415,7 @@ struct NowPlayingView: View {
                     .help("Reset Offset")
                 }
 
-                Text("−0.99 to +0.99")
+                GlowText("−0.99 to +0.99")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -351,7 +424,7 @@ struct NowPlayingView: View {
                 {
                     Divider()
 
-                    Text(
+                    GlowText(
                         String(
                             format:
                                 "Current Cycle Pitch: %+.2f",
@@ -414,7 +487,7 @@ struct NowPlayingView: View {
                                     )
                                 )
                         } else {
-                            Text("COVER")
+                            GlowText("COVER")
                                 .font(.headline)
                                 .foregroundStyle(
                                     .white.opacity(0.75)
@@ -491,7 +564,7 @@ struct NowPlayingView: View {
                 pitchCycleSaveErrorMessage = nil
             }
         } message: {
-            Text(
+            GlowText(
                 pitchCycleSaveErrorMessage
                     ?? ""
             )
@@ -592,31 +665,40 @@ struct NowPlayingView: View {
         refreshPitchCycleList()
     }
 
+    private var currentTrackRevealKey: String {
+        player.currentTrackURL?.absoluteString ?? "no-track"
+    }
+
     private var currentTrackInfo: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(currentTrack?.title ?? "No Track Playing")
+            CurrentPlayingSplitText(text: currentTrack?.title ?? player.currentTrackURL?.deletingPathExtension().lastPathComponent ?? "No Track Playing", maxLines: 2, revealDelay: 0, revealKey: currentTrackRevealKey)
+                .modifier(EnhancedTextGlow())
                 .font(.title2)
                 .fontWeight(.semibold)
                 .lineLimit(2)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 4) {
-                    Text("Artist:")
+                    CurrentPlayingSplitText(text: "Artist:", revealDelay: 0.42, revealKey: currentTrackRevealKey)
+                        .modifier(EnhancedTextGlow())
                         .font(.body)
                         .foregroundStyle(.secondary)
 
-                    Text(currentTrack?.artist ?? "Unknown")
+                    CurrentPlayingSplitText(text: currentTrack?.artist ?? "Unknown", revealDelay: 0.42, revealKey: currentTrackRevealKey)
+                        .modifier(EnhancedTextGlow())
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
 
                 HStack(spacing: 4) {
-                    Text("Album:")
+                    CurrentPlayingSplitText(text: "Album:", revealDelay: 0.84, revealKey: currentTrackRevealKey)
+                        .modifier(EnhancedTextGlow())
                         .font(.body)
                         .foregroundStyle(.secondary)
 
-                    Text(currentTrack?.album ?? "Unknown")
+                    CurrentPlayingSplitText(text: currentTrack?.album ?? "Unknown", revealDelay: 0.84, revealKey: currentTrackRevealKey)
+                        .modifier(EnhancedTextGlow())
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -624,26 +706,53 @@ struct NowPlayingView: View {
 
                 if appController.settings.bpmKeyEnabled {
                     HStack(spacing: 4) {
-                        Text("Key:")
+                        CurrentPlayingSplitText(text: "Key:", revealDelay: 1.26, revealKey: currentTrackRevealKey)
+                            .modifier(EnhancedTextGlow())
                             .font(.body)
                             .foregroundStyle(.secondary)
 
-                        Text(
-                            appController.bpmKeyAnalysisResult.map {
+                        CurrentPlayingSplitText(
+                            text: appController.bpmKeyAnalysisResult.map {
                                 "\($0.key) \($0.scale.capitalized)"
-                            } ?? appController.bpmKeyAnalysisStatus.displayMessage
+                            } ?? appController.bpmKeyAnalysisStatus.displayMessage,
+                            revealDelay: 1.26,
+                            revealKey: currentTrackRevealKey
                         )
+                        .modifier(EnhancedTextGlow())
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     }
 
                     HStack(spacing: 4) {
-                        Text("BPM:")
+                        CurrentPlayingSplitText(text: "BPM:", revealDelay: 1.68, revealKey: currentTrackRevealKey)
+                            .modifier(EnhancedTextGlow())
                             .font(.body)
                             .foregroundStyle(.secondary)
 
-                        Text(displayedBPMText)
+                        CurrentPlayingReveal(revealKey: currentTrackRevealKey, delay: 1.68) {
+                            Group {
+                                if let result = appController.bpmKeyAnalysisResult {
+                                    if appController.isEnhancedAnimationEnabled {
+                                        HStack(spacing: 2) {
+                                            CountUpNumberText(value: result.bpm * player.speed)
+                                            if abs(player.speed - 1.0) >= 0.0001 {
+                                                Text("(")
+                                                CountUpNumberText(value: result.bpm)
+                                                Text(")")
+                                            }
+                                        }
+                                    } else if abs(player.speed - 1.0) < 0.0001 {
+                                        Text(String(format: "%.1f", result.bpm))
+                                    } else {
+                                        Text(String(format: "%.1f (%.1f)", result.bpm * player.speed, result.bpm))
+                                    }
+                                } else {
+                                    Text(appController.bpmKeyAnalysisStatus.displayMessage)
+                                }
+                            }
+                        }
+                        .modifier(EnhancedTextGlow())
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -656,23 +765,25 @@ struct NowPlayingView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
-                                Text("Screen Effect")
+                                CurrentPlayingSplitText(text: "Screen Effect", revealDelay: 2.10, revealKey: currentTrackRevealKey)
+                                    .modifier(EnhancedTextGlow())
                                     .font(.body)
                                     .foregroundStyle(.secondary)
-
                                 Spacer()
-
-                                Text(appController.screenEffectController.status.title)
+                                CurrentPlayingSplitText(text: appController.settings.bpmKeyEnabled
+                                    ? appController.screenEffectController.status.title
+                                    : "Unavailable", revealDelay: 2.10, revealKey: currentTrackRevealKey)
+                                    .modifier(EnhancedTextGlow())
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(
-                                        appController.screenEffectController.status == .enabled
+                                        appController.settings.bpmKeyEnabled
+                                            && appController.screenEffectController.status == .enabled
                                             ? .green
                                             : .secondary
                                     )
                             }
-
                             if !appController.settings.bpmKeyEnabled {
-                                Text("Enable BPM & Key to use Screen Effect.")
+                                CurrentPlayingSplitText(text: "Enable BPM & Key to use Screen Effect.", revealDelay: 2.10, revealKey: currentTrackRevealKey)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -680,12 +791,36 @@ struct NowPlayingView: View {
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(RoundedRectangle(cornerRadius: 8))
-                        .background(
-                            Color.primary.opacity(0.045),
-                            in: RoundedRectangle(cornerRadius: 8)
-                        )
+                        .background {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(
+                                    appController.isEnhancedAnimationEnabled
+                                        ? EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex)
+                                        : Color.primary.opacity(0.045)
+                                )
+                        }
+                        .overlay {
+                            if appController.isEnhancedAnimationEnabled {
+                                RoundedRectangle(cornerRadius: 8)
+                                    .strokeBorder(
+                                        Color.white.opacity(isScreenEffectCardHovered ? 0.78 : 0.30),
+                                        lineWidth: 0.8
+                                    )
+                                    .shadow(
+                                        color: isScreenEffectCardHovered
+                                            ? Color(rgbHex: appController.settings.animationGlowColorHex).opacity(0.48)
+                                            : .clear,
+                                        radius: 6
+                                    )
+                                    .allowsHitTesting(false)
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
+                    .onHover { hovering in
+                        isScreenEffectCardHovered = appController.isEnhancedAnimationEnabled && hovering
+                    }
+                    .animation(.easeOut(duration: 0.14), value: isScreenEffectCardHovered)
                     .disabled(!appController.settings.bpmKeyEnabled)
                     .help("Toggle Screen Effect")
                 }
@@ -702,6 +837,18 @@ struct NowPlayingView: View {
         let libraryTrack = appController.library.tracks.first {
             $0.id == url
         }
+
+        // Publish the best synchronous metadata snapshot before awaiting a file scan.
+        // This prevents the Current Playing page from briefly rendering its empty state.
+        currentTrack = libraryTrack ?? Track(
+            id: url,
+            title: url.deletingPathExtension().lastPathComponent,
+            artist: nil,
+            album: nil,
+            fileFormat: url.pathExtension.uppercased(),
+            duration: player.currentTrackDuration,
+            filePath: url
+        )
 
         let scannedTrack = await LibraryScanner.scanFile(
             fileURL: url
@@ -740,7 +887,27 @@ struct NowPlayingView: View {
     }
 
     private var currentlyPlayingContent: some View {
-        VStack(spacing: 18) {
+        ZStack(alignment: .top) {
+            if appController.isEnhancedAnimationEnabled {
+                SpectrumBackgroundView(
+                    displayModel: player.spectrumDisplayModel,
+                    themeHex: appController.settings.animationThemeColorHex,
+                    secondaryHex: appController.settings.animationGlowColorHex
+                )
+                .frame(height: 540)
+                .padding(.horizontal, 26)
+                .offset(y: 158)
+                .allowsHitTesting(false)
+                .zIndex(1)
+
+                RightDarkenGradientView()
+                    .ignoresSafeArea()
+                    .zIndex(2)
+            }
+
+            // Tighten the vertical stack so the playback controls retain room
+            // at the bottom of shorter windows without shrinking the artwork.
+            VStack(spacing: 12) {
 
             HStack(alignment: .top, spacing: 18) {
 
@@ -764,15 +931,20 @@ struct NowPlayingView: View {
                                     RoundedRectangle(cornerRadius: 8)
                                 )
                         } else {
-                            Text("COVER")
+                            GlowText("COVER")
                                 .font(.headline)
                                 .foregroundStyle(.white.opacity(0.75))
                         }
                     }
-                    .frame(width: 150, height: 150)
+                    .frame(width: 180, height: 180)
                     .clipShape(
                         RoundedRectangle(cornerRadius: 8)
                     )
+                    .modifier(SpotlightBorderBeam(
+                        cornerRadius: 8,
+                        tint: Color(rgbHex: appController.settings.animationGlowColorHex),
+                        isEnabled: appController.isEnhancedAnimationEnabled
+                    ))
                 }
 
                 currentTrackInfo
@@ -785,16 +957,14 @@ struct NowPlayingView: View {
 
             parameterSection(
                 title: "Pitch",
-                valueText: String(
-                    format: "%+.2f",
-                    player.pitch
-                ),
+                valueText: pitchValueText,
                 value: Binding(
                     get: { player.pitch },
                     set: { player.pitch = $0 }
                 ),
                 range: -12...12,
-                step: 1,
+                step: pitchAdjustmentStep,
+                visualUnit: 1,
                 reset: { player.pitch = 0 }
             )
             .disabled(
@@ -810,14 +980,11 @@ struct NowPlayingView: View {
                 ),
                 value: Binding(
                     get: { player.speed * 100 },
-                    set: {
-                        player.speed = Double(
-                            Int($0.rounded())
-                        ) / 100
-                    }
+                    set: { player.speed = $0 / 100 }
                 ),
                 range: 10...300,
-                step: 10,
+                step: appController.settings.speedAdjustmentStep * 100,
+                visualUnit: 10,
                 reset: { player.speed = 1.0 }
             )
             .disabled(player.playbackProcessingMode == .native)
@@ -833,132 +1000,113 @@ struct NowPlayingView: View {
                     set: { player.volume = $0 / 100 }
                 ),
                 range: 0...100,
-                step: 5,
+                step: appController.settings.volumeAdjustmentStep * 100,
+                visualUnit: 10,
                 reset: { player.volume = 1.0 }
             )
 
-            VStack(spacing: 8) {
-                HStack {
-                    Text(
-                        "\(Int(isSeeking ? seekPosition : playbackProgress.position))s"
-                    )
-                    Spacer()
-                    Text(
-                        "\(Int(playbackProgress.duration))s"
-                    )
-                }
-                .font(.body)
-                .foregroundStyle(.primary)
+            if appController.isEnhancedAnimationEnabled {
+                AudioVisualizationView(
+                    analysis: waveformAnalysis,
+                    progress: isSeeking ? seekPosition : playbackProgress.position,
+                    duration: playbackProgress.duration,
+                    themeHex: appController.settings.animationThemeColorHex,
+                    secondaryHex: appController.settings.animationGlowColorHex,
+                    onScrub: { position in
+                        seekPosition = position
+                        isSeeking = true
+                    },
+                    onSeek: { position in
+                        appController.seek(to: position)
+                        playbackProgress.update(
+                            position: position,
+                            duration: playbackProgress.duration
+                        )
+                        isSeeking = false
+                    }
+                )
+                .disabled(playbackProgress.duration <= 0)
 
-                Slider(
-                    value: Binding(
-                        get: {
-                            isSeeking
-                                ? seekPosition
-                                : playbackProgress.position
-                        },
-                        set: {
-                            seekPosition = $0
-                            isSeeking = true
+                HStack(spacing: 10) {
+                    GlowText("\(Int(isSeeking ? seekPosition : playbackProgress.position))s")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .frame(width: 48, alignment: .leading)
+
+                    Spacer(minLength: 8)
+
+                    primaryTransportControls
+
+                    Spacer(minLength: 8)
+
+                    GlowText("\(Int(playbackProgress.duration))s")
+                        .font(.body)
+                        .foregroundStyle(.primary)
+                        .frame(width: 48, alignment: .trailing)
+                }
+                // Keep the transport row centered; lift it slightly farther
+                // than the secondary row to use the space opened by the waveform.
+                .offset(y: -14)
+
+                Spacer(minLength: 4)
+
+                secondaryTransportControls
+                    .offset(y: -16)
+            } else {
+                VStack(spacing: 5) {
+                    HStack {
+                        GlowText("\(Int(isSeeking ? seekPosition : playbackProgress.position))s")
+                        Spacer()
+                        GlowText("\(Int(playbackProgress.duration))s")
+                    }
+                    .font(.body)
+                    .foregroundStyle(.primary)
+
+                    WakeSlider(
+                        value: Binding(
+                            get: {
+                                isSeeking
+                                    ? seekPosition
+                                    : playbackProgress.position
+                            },
+                            set: {
+                                seekPosition = $0
+                                isSeeking = true
+                            }
+                        ),
+                        in: 0...max(playbackProgress.duration, 0.001),
+                        accessibilityLabel: "Playback position",
+                        onEditingChanged: { editing in
+                            if editing {
+                                seekPosition = playbackProgress.position
+                                isSeeking = true
+                            } else {
+                                appController.seek(to: seekPosition)
+                                playbackProgress.update(
+                                    position: seekPosition,
+                                    duration: playbackProgress.duration
+                                )
+                                isSeeking = false
+                            }
                         }
-                    ),
-                    in: 0...max(
-                        playbackProgress.duration,
-                        0.001
-                    ),
-                    onEditingChanged: { editing in
-                        if editing {
-                            seekPosition = playbackProgress.position
-                            isSeeking = true
-                        } else {
-                            appController.seek(to: seekPosition)
-                            playbackProgress.update(
-                                position: seekPosition,
-                                duration: playbackProgress.duration
-                            )
-                            isSeeking = false
-                        }
-                    }
-                )
-                .disabled(
-                    playbackProgress.duration <= 0
-                )
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 40) {
-                Button {
-                    appController.previous()
-                } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.title2)
-                }
-
-                Button {
-                    togglePlayPause()
-                } label: {
-                    Image(
-                        systemName:
-                            player.playbackState == .playing
-                            ? "pause.fill"
-                            : "play.fill"
                     )
-                    .font(.title2)
+                    .disabled(playbackProgress.duration <= 0)
                 }
 
-                Button {
-                    appController.next()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.title2)
-                }
+                Spacer(minLength: 4)
+
+                primaryTransportControls
+                secondaryTransportControls
             }
-
-            HStack(alignment: .center, spacing: 12) {
-                Button {
-                    replay()
-                } label: {
-                    Image(systemName: "backward.end.fill")
-                        .font(.title3)
-                }
-                .buttonStyle(.bordered)
-
-                PlaybackModeControl(
-                    playbackMode: appController.playbackMode,
-                    onSelect: { mode in
-                        appController.setPlaybackMode(mode)
-                    }
-                )
-
-                PitchCyclesControl(
-                    isEnabled:
-                        appController.pitchCycles.isEnabled,
-                    onSelect: { enabled in
-                        appController.setPitchCyclesEnabled(enabled)
-                    }
-                )
-
-                Button {
-                    exportCurrentTrack()
-                } label: {
-                    Label(
-                        isExporting ? "Exporting..." : "Export",
-                        systemImage: "square.and.arrow.up"
-                    )
-                }
-                .buttonStyle(.bordered)
-                .disabled(
-                    player.currentTrackURL == nil || isExporting
-                )
-            }
-            .frame(maxWidth: .infinity)
         }
-        .padding(30)
+        .padding(.horizontal, 30)
+        .padding(.top, 30)
+        .padding(.bottom, 22)
         .frame(
             minWidth: 500,
             minHeight: 500
         )
+        .zIndex(3)
         .task(id: appController.isApplicationActive) {
             guard appController.isApplicationActive else {
                 return
@@ -972,6 +1120,88 @@ struct NowPlayingView: View {
                 )
             }
         }
+        }
+    }
+
+    private var primaryTransportControls: some View {
+        HStack(spacing: 24) {
+            Button {
+                appController.previous()
+            } label: {
+                Image(systemName: "backward.fill")
+                    .font(.title2)
+                    .frame(width: 20, height: 20)
+            }
+            .modifier(EnhancedToolbarButtonChrome())
+
+            Button {
+                togglePlayPause()
+            } label: {
+                Image(
+                    systemName: player.playbackState == .playing
+                        ? "pause.fill"
+                        : "play.fill"
+                )
+                .font(.title2)
+                    .frame(width: 20, height: 20)
+            }
+            .modifier(EnhancedToolbarButtonChrome())
+
+            Button {
+                appController.next()
+            } label: {
+                Image(systemName: "forward.fill")
+                    .font(.title2)
+                    .frame(width: 20, height: 20)
+            }
+            .modifier(EnhancedToolbarButtonChrome())
+        }
+        .foregroundStyle(appController.isEnhancedAnimationEnabled ? Color.white : Color.primary)
+        .tint(appController.isEnhancedAnimationEnabled ? .white : nil)
+    }
+
+    private var secondaryTransportControls: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Button {
+                replay()
+            } label: {
+                Image(systemName: "backward.end.fill")
+                    .font(.title3)
+            }
+            .modifier(EnhancedToolbarButtonChrome(nativeBordered: true))
+            .offset(x: -2)
+
+            PlaybackModeControl(
+                playbackMode: appController.playbackMode,
+                onSelect: { mode in
+                    appController.setPlaybackMode(mode)
+                }
+            )
+            .offset(x: -1)
+
+            PitchCyclesControl(
+                isEnabled: appController.pitchCycles.isEnabled,
+                onSelect: { enabled in
+                    appController.setPitchCyclesEnabled(enabled)
+                }
+            )
+            .offset(x: 1)
+
+            Button {
+                exportCurrentTrack()
+            } label: {
+                Label(
+                    isExporting ? "Exporting..." : "Export",
+                    systemImage: "square.and.arrow.up"
+                )
+            }
+            .modifier(EnhancedToolbarButtonChrome(nativeBordered: true))
+            .offset(x: 3)
+            .disabled(player.currentTrackURL == nil || isExporting)
+        }
+        .frame(maxWidth: .infinity)
+        .foregroundStyle(appController.isEnhancedAnimationEnabled ? Color.white : Color.primary)
+        .tint(appController.isEnhancedAnimationEnabled ? .white : nil)
     }
 
     private func persistSection(
@@ -1004,28 +1234,35 @@ struct NowPlayingView: View {
         value: Binding<Double>,
         range: ClosedRange<Double>,
         step: Double?,
+        visualUnit: Double? = nil,
         reset: @escaping () -> Void
     ) -> some View {
 
         HStack(spacing: 12) {
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(
+                alignment: .leading,
+                spacing: appController.isEnhancedAnimationEnabled ? 4 : 8
+            ) {
 
-                Text("\(title): \(valueText)")
+                GlowText("\(title): \(valueText)")
 
                 if let step {
 
-                    Slider(
+                    WakeSlider(
                         value: value,
                         in: range,
-                        step: step
+                        step: step,
+                        visualUnit: visualUnit,
+                        accessibilityLabel: title
                     )
 
                 } else {
 
-                    Slider(
+                    WakeSlider(
                         value: value,
-                        in: range
+                        in: range,
+                        accessibilityLabel: title
                     )
                 }
             }
@@ -1036,33 +1273,7 @@ struct NowPlayingView: View {
 
 
     private func togglePlayPause() {
-
-        switch player.playbackState {
-
-        case .playing:
-            player.pause()
-
-        case .paused:
-            player.resume()
-
-        case .stopped:
-
-            guard player.currentTrackURL != nil else {
-                return
-            }
-
-            do {
-
-                try player.continuePlayback()
-
-            } catch {
-
-                print(
-                    "Failed to continue playback:",
-                    error
-                )
-            }
-        }
+        player.togglePlayPause()
     }
 
     private func updatePlaybackProgress() {
@@ -1072,23 +1283,21 @@ struct NowPlayingView: View {
         }
 
         let duration = player.currentTrackDuration
-
-        if let position = player.currentPlaybackPosition(
+        let isPlaying = player.playbackState == .playing
+            && appController.isApplicationActive
+        let playbackRate = player.playbackProcessingMode == .native
+            ? 1.0
+            : player.speed
+        let position = player.currentPlaybackPosition(
             shouldAutoSave: false
-        ) {
+        ) ?? playbackProgress.position
 
-            playbackProgress.update(
-                position: position,
-                duration: duration
-            )
-
-        } else {
-
-            playbackProgress.update(
-                position: playbackProgress.position,
-                duration: duration
-            )
-        }
+        playbackProgress.update(
+            position: position,
+            duration: duration,
+            isPlaying: isPlaying,
+            playbackRate: playbackRate
+        )
     }
     private var playbackModeTitle: String {
         switch appController.playbackMode {
@@ -1270,6 +1479,7 @@ private final class ExportFormatSelectionHandler: NSObject {
 
 private struct PlaybackModeControl: View {
 
+    @Environment(AppController.self) private var appController
     let playbackMode: PlaybackMode
     let onSelect: (PlaybackMode) -> Void
 
@@ -1295,7 +1505,7 @@ private struct PlaybackModeControl: View {
             .lineLimit(1)
             .frame(width: 130)
         }
-        .buttonStyle(.bordered)
+        .modifier(EnhancedToolbarButtonChrome(nativeBordered: true))
         .popover(
             isPresented: $isPresented,
             arrowEdge: .bottom
@@ -1310,7 +1520,14 @@ private struct PlaybackModeControl: View {
             }
             .padding(8)
             .frame(width: 220)
+            .background(popoverSurfaceColor, in: RoundedRectangle(cornerRadius: 10))
         }
+    }
+
+    private var popoverSurfaceColor: Color {
+        appController.isEnhancedAnimationEnabled
+            ? EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex)
+            : Color(nsColor: .controlBackgroundColor)
     }
 
     private func optionRow(
@@ -1357,6 +1574,7 @@ private struct PlaybackModeControl: View {
 
 private struct PitchCyclesControl: View {
 
+    @Environment(AppController.self) private var appController
     let isEnabled: Bool
     let onSelect: (Bool) -> Void
 
@@ -1380,7 +1598,7 @@ private struct PitchCyclesControl: View {
             .lineLimit(1)
             .frame(width: 130)
         }
-        .buttonStyle(.bordered)
+        .modifier(EnhancedToolbarButtonChrome(nativeBordered: true))
         .frame(width: 130)
         .popover(
             isPresented: $isPresented,
@@ -1396,7 +1614,14 @@ private struct PitchCyclesControl: View {
             }
             .padding(8)
             .frame(width: 220)
+            .background(popoverSurfaceColor, in: RoundedRectangle(cornerRadius: 10))
         }
+    }
+
+    private var popoverSurfaceColor: Color {
+        appController.isEnhancedAnimationEnabled
+            ? EnhancedPalette.panel(themeHex: appController.settings.animationThemeColorHex)
+            : Color(nsColor: .controlBackgroundColor)
     }
 
     private func optionRow(
@@ -1423,12 +1648,26 @@ private struct PitchCyclesControl: View {
 
 private struct PitchCyclesOptionRow: View {
 
+    @Environment(AppController.self) private var appController
     let title: String
     let enabled: Bool
     let isEnabled: Bool
     let onSelect: (Bool) -> Void
 
     @State private var isHovered = false
+
+    private var optionBackground: Color {
+        if appController.isEnhancedAnimationEnabled {
+            if isEnabled == enabled {
+                return EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
+            }
+            if isHovered {
+                return EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+            }
+            return .clear
+        }
+        return Color.secondary.opacity(backgroundOpacity)
+    }
 
     private var backgroundOpacity: Double {
         if isEnabled == enabled {
@@ -1448,7 +1687,7 @@ private struct PitchCyclesOptionRow: View {
             onSelect(enabled)
         } label: {
             HStack {
-                Text(title)
+                GlowText(title)
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -1459,11 +1698,7 @@ private struct PitchCyclesOptionRow: View {
             )
             .background {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(
-                        Color.secondary.opacity(
-                            backgroundOpacity
-                        )
-                    )
+                    .fill(optionBackground)
             }
             .contentShape(
                 RoundedRectangle(cornerRadius: 6)
@@ -1478,6 +1713,7 @@ private struct PitchCyclesOptionRow: View {
 
 private struct PlaybackModeOptionRow: View {
 
+    @Environment(AppController.self) private var appController
     let title: String
     let mode: PlaybackMode
     let playbackMode: PlaybackMode
@@ -1487,6 +1723,19 @@ private struct PlaybackModeOptionRow: View {
 
     private var isSelected: Bool {
         playbackMode == mode
+    }
+
+    private var optionBackground: Color {
+        if appController.isEnhancedAnimationEnabled {
+            if isSelected {
+                return EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
+            }
+            if isHovered {
+                return EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+            }
+            return .clear
+        }
+        return Color.secondary.opacity(backgroundOpacity)
     }
 
     private var backgroundOpacity: Double {
@@ -1506,7 +1755,7 @@ private struct PlaybackModeOptionRow: View {
             onSelect(mode)
         } label: {
             HStack {
-                Text(title)
+                GlowText(title)
                 Spacer()
             }
             .padding(.horizontal, 10)
@@ -1517,11 +1766,7 @@ private struct PlaybackModeOptionRow: View {
             )
             .background {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(
-                        Color.secondary.opacity(
-                            backgroundOpacity
-                        )
-                    )
+                    .fill(optionBackground)
             }
             .contentShape(
                 RoundedRectangle(cornerRadius: 6)
@@ -1542,49 +1787,34 @@ private struct ResetButton: View {
     @State private var isActivated = false
 
     var body: some View {
-
         Button {
-
             action()
-
             withAnimation(.easeOut(duration: 0.08)) {
                 isActivated = true
             }
-
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + 0.12
-            ) {
-
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                 withAnimation(.easeOut(duration: 0.12)) {
                     isActivated = false
                 }
             }
-
         } label: {
-
             Image(systemName: "arrow.counterclockwise")
-                .font(.body)
-                .frame(
-                    width: 40,
-                    height: 32
-                )
-                .background(
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(
-                            isActivated
-                            ? Color.primary.opacity(0.18)
-                            : isHovered
-                            ? Color.primary.opacity(0.08)
-                            : Color.clear
-                        )
-                )
-                .contentShape(
-                    RoundedRectangle(cornerRadius: 7)
-                )
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(width: 32, height: 32)
+                .background {
+                    Circle()
+                        .fill(isHovered || isActivated ? Color(rgbHex: 0x202020) : Color.black)
+                }
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.92), lineWidth: 1)
+                }
+                .contentShape(Circle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .onHover { hovering in
-            isHovered = hovering
+            withAnimation(.easeOut(duration: 0.1)) { isHovered = hovering }
         }
         .help("Reset")
     }

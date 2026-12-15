@@ -75,6 +75,7 @@ struct LibraryList<Item: Identifiable>: View {
                     }
                 }
                 }
+                .background(GlowLaserScrollViewBridge())
             }
             .onChange(of: scrollTargetID) { _, targetID in
                 guard let targetID else {

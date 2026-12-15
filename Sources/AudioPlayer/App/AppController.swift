@@ -9,6 +9,10 @@ final class AppController {
 
     let settingsStore: SettingsStore
     private(set) var settings: SettingsState
+
+    /// Single gate for all optional, enhanced visual effects. Existing native UI animations are unaffected.
+    var isEnhancedAnimationEnabled: Bool { settings.enableAnimation }
+
     private(set) var hasUnsavedSettingsChanges = false
     private(set) var settingsSaveErrorMessage: String?
 
@@ -21,6 +25,7 @@ final class AppController {
     let keybindManager: KeybindManager
     let nowPlayingController: NowPlayingController
     let screenEffectController: ScreenEffectController
+    private let animationHotKeyManager = AnimationHotKeyManager()
     private let bpmKeyAnalysisService = BPMKeyAnalysisService()
 
     private(set) var bpmKeyAnalysisResult: BPMKeyAnalysisResult?
@@ -69,8 +74,12 @@ final class AppController {
         )
         nowPlayingController = NowPlayingController()
         screenEffectController = ScreenEffectController(settings: loadedSettings)
-
         browser = Browser()
+
+        animationHotKeyManager.onPressed = { [weak self] in
+            self?.toggleAnimationFromHotKey()
+        }
+        updateAnimationHotKeyRegistration(for: loadedSettings)
 
         screenEffectController.onToggleRequested = { [weak self] in
             self?.toggleScreenEffectFromHotKey()
@@ -94,7 +103,11 @@ final class AppController {
             guard let self else {
                 return
             }
-            self.player.resume()
+            if self.player.playbackState == .stopped {
+                try? self.player.continuePlayback()
+            } else {
+                self.player.resume()
+            }
         }
 
         nowPlayingController.onPause = { [weak self] in
@@ -304,6 +317,26 @@ final class AppController {
 
         keybindManager.startMonitoring()
 
+        // Restore the saved media session synchronously during AppController
+        // construction, before the window is presented or asynchronous library
+        // initialization can yield. MPRemoteCommandCenter targets are already
+        // installed by NowPlayingController.init(); publishing this snapshot
+        // here gives macOS an Audio Player Now Playing session immediately.
+        if pendingExternalFileURL == nil,
+           let currentTrackURL = persistence.playerState.currentTrackURL {
+            do {
+                try player.restoreCurrentTrack(
+                    currentTrackURL,
+                    playbackProgress: TimeInterval(
+                        persistence.playerState.playbackProgress ?? 0
+                    )
+                )
+            } catch {
+                NSLog("AudioPlayer: Could not restore the saved Now Playing track during startup: %@", error.localizedDescription)
+            }
+        }
+        updateNowPlayingInfo()
+
         Task { @MainActor in
             await initialize()
         }
@@ -344,9 +377,10 @@ final class AppController {
                 _ = self.player.currentPlaybackPosition(
                     shouldAutoSave: true
                 )
+                self.playbackUIRefreshToken &+= 1
 
                 try? await Task.sleep(
-                    for: .seconds(1)
+                    for: .milliseconds(100)
                 )
             }
         }
@@ -377,7 +411,9 @@ final class AppController {
             currentTrackURL: player.currentTrackURL,
             currentTrackDuration: player.currentTrackDuration,
             playbackPosition: position,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            playbackControlEnabled: settings.quickKeysEnabled && settings.quickPlayPauseEnabled,
+            trackNavigationEnabled: settings.quickKeysEnabled && settings.quickTrackNavigationEnabled
         )
     }
 
@@ -438,7 +474,9 @@ final class AppController {
             self.hasUnsavedSettingsChanges = false
             self.settingsSaveErrorMessage = nil
             self.keybindManager.updateSettings(normalizedSettings)
+            self.updateAnimationHotKeyRegistration(for: normalizedSettings)
             self.screenEffectController.updateSettings(normalizedSettings)
+            self.updateNowPlayingInfo()
             // Apply the selected algorithm and Speed Fix flag before changing
             // Native/Processed mode, so the mode transition activates only the
             // final intended playback route.
@@ -542,6 +580,39 @@ final class AppController {
         }
     }
 
+
+    private func updateAnimationHotKeyRegistration(for settings: SettingsState) {
+        let conflictsWithScreenEffect =
+            settings.animationTriggerKeyCode == settings.screenEffectTriggerKeyCode
+            && settings.animationTriggerShift == settings.screenEffectTriggerShift
+
+        guard !conflictsWithScreenEffect else {
+            animationHotKeyManager.unregister()
+            NSLog("AudioPlayer Animation HotKey: shortcut conflicts with Screen Effect; registration skipped.")
+            return
+        }
+
+        let registered = animationHotKeyManager.register(
+            keyCode: settings.animationTriggerKeyCode,
+            shift: settings.animationTriggerShift
+        )
+        if !registered {
+            NSLog("AudioPlayer Animation HotKey: Carbon registration failed.")
+        }
+    }
+
+    func toggleAnimationFromHotKey() {
+        var updatedSettings = settings
+        updatedSettings.enableAnimation.toggle()
+
+        do {
+            try settingsStore.saveUserSettings(updatedSettings)
+            settings = updatedSettings
+        } catch {
+            settingsSaveErrorMessage = "Audio Player couldn't save the Animation setting. Your change has not been applied.\n\nDetails: \(error.localizedDescription)"
+        }
+    }
+
     func toggleScreenEffectFromHotKey() {
         guard settings.bpmKeyEnabled else { return }
 
@@ -562,6 +633,7 @@ final class AppController {
         bpmKeyAnalysisTask?.cancel()
         bpmKeyAnalysisTask = nil
         screenEffectController.shutdown()
+        animationHotKeyManager.shutdown()
     }
 
     func deleteAllUserData() {
@@ -589,6 +661,7 @@ final class AppController {
         settings = settingsStore.loadDefaultSettings()
         hasUnsavedSettingsChanges = false
         keybindManager.updateSettings(settings)
+        updateAnimationHotKeyRegistration(for: settings)
         screenEffectController.updateSettings(settings)
         screenEffectController.updateAnalysis(
             result: nil,
@@ -771,6 +844,7 @@ final class AppController {
         let hasExternalOpen = pendingExternalFileURL != nil
 
         if !hasExternalOpen,
+           player.currentTrackURL == nil,
            let currentTrackURL = persistence.playerState.currentTrackURL {
             do {
                 try player.restoreCurrentTrack(
@@ -780,7 +854,7 @@ final class AppController {
                     )
                 )
             } catch {
-                
+                NSLog("Audio Player: failed to restore saved track %@: %@", currentTrackURL.path, String(describing: error))
             }
         }
 
@@ -794,6 +868,10 @@ final class AppController {
             restoreQueueResume()
         }
 
+        // Publish the restored track to macOS immediately. Without this first
+        // Now Playing snapshot, hardware media keys can be routed to Music
+        // even though Audio Player has already registered MPRemoteCommandCenter.
+        updateNowPlayingInfo()
         isReady = true
         updateBPMKeyAnalysisForCurrentTrack()
 

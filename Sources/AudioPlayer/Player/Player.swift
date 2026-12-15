@@ -32,6 +32,8 @@ final class Player {
     }
 
     private let engine = AVAudioEngine()
+    @ObservationIgnored private let spectrumMonitor = SpectrumMonitor()
+    let spectrumDisplayModel = SpectrumDisplayModel()
     @ObservationIgnored private var engineConfigurationObserver: NSObjectProtocol?
     @ObservationIgnored private var defaultOutputDeviceListener: AudioObjectPropertyListenerBlock?
     @ObservationIgnored private var deviceListListener: AudioObjectPropertyListenerBlock?
@@ -101,6 +103,7 @@ final class Player {
 
     private(set) var playbackState: PlaybackState = .stopped {
         didSet {
+            spectrumMonitor.setPlaying(playbackState == .playing)
             onPlaybackStateChange?(playbackState)
         }
     }
@@ -164,6 +167,14 @@ final class Player {
         engine.connect(signalsmithPlayerNode, to: signalsmithMixer, format: nil)
         engine.connect(signalsmithMixer, to: engine.mainMixerNode, format: nil)
 
+        spectrumMonitor.onLevelsChanged = { [weak self] levels in
+            self?.spectrumDisplayModel.update(levels)
+        }
+        let monitor = spectrumMonitor
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
+            monitor.append(buffer)
+        }
+
         speedFixLaneMixerA.outputVolume = 1.0
         speedFixLaneMixerB.outputVolume = 0.0
         soundTouchMixer.outputVolume = 0.0
@@ -224,6 +235,8 @@ final class Player {
     }
 
     deinit {
+        engine.mainMixerNode.removeTap(onBus: 0)
+        spectrumMonitor.shutdown()
         if let deviceListListener {
             var devicesAddress = AudioObjectPropertyAddress(
                 mSelector: kAudioHardwarePropertyDevices,
@@ -672,6 +685,24 @@ final class Player {
         )
     }
 
+    func setSpectrumVisualizationActive(_ active: Bool) {
+        spectrumMonitor.setState(active: active, playing: playbackState == .playing)
+    }
+
+    func audioTapDiagnosticsSnapshot() -> AudioTapDiagnosticsSnapshot {
+        let tap = spectrumMonitor.diagnosticsSnapshot()
+        return AudioTapDiagnosticsSnapshot(
+            callbackCount: tap.callbackCount,
+            maxCallbackDurationNanoseconds: tap.maxCallbackDurationNanoseconds,
+            lateIntervals: tap.lateIntervals,
+            maxIntervalNanoseconds: tap.maxIntervalNanoseconds,
+            analysisDroppedFrames: tap.analysisDroppedFrames,
+            playbackState: String(describing: playbackState),
+            processingMode: String(describing: playbackProcessingMode),
+            processingAlgorithm: String(describing: audioProcessingAlgorithm)
+        )
+    }
+
     // MARK: - Persistent Track Restore
 
     func restoreCurrentTrack(
@@ -1006,14 +1037,11 @@ final class Player {
             resume()
 
         case .stopped:
-
-            guard currentTrackURL != nil else {
-                return
-            }
-
+            guard currentTrackURL != nil else { return }
             do {
-                try restart()
+                try continuePlayback()
             } catch {
+                playbackState = .stopped
             }
         }
     }

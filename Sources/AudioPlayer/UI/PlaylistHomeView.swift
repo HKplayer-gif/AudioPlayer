@@ -8,6 +8,7 @@ struct PlaylistHomeRow: View {
     let onActivate: () -> Void
 
     @State private var isHovered = false
+    @Environment(AppController.self) private var appController
 
     var body: some View {
 
@@ -23,10 +24,12 @@ struct PlaylistHomeRow: View {
                 spacing: 3
             ) {
 
-                Text(playlist.name)
-                    .lineLimit(1)
+                ShinyTextLabel(
+                    text: playlist.name,
+                    isHovered: isHovered
+                )
 
-                Text(
+                GlowText(
                     "\(playlist.items.count) "
                     + (playlist.items.count == 1
                         ? "song"
@@ -73,6 +76,16 @@ struct PlaylistHomeRow: View {
     }
 
     private var backgroundColor: Color {
+
+        if appController.isEnhancedAnimationEnabled {
+            if isSelected {
+                return EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
+            }
+            if isHovered {
+                return EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+            }
+            return Color.clear
+        }
 
         if isSelected {
             return Color.secondary.opacity(0.30)
@@ -136,7 +149,7 @@ struct PlaylistHomeView: View {
 
         } message: {
 
-            Text(
+            GlowText(
                 "This will permanently delete the selected playlist."
             )
         }
@@ -158,7 +171,7 @@ struct PlaylistHomeView: View {
 
             HStack {
 
-                Text("Playlists")
+                GlowText("Playlists")
                     .font(.title2)
                     .fontWeight(.semibold)
 
@@ -263,10 +276,10 @@ Button {
                     .font(.system(size: 32))
                     .foregroundStyle(.secondary)
 
-                    Text("No Playlists")
+                    GlowText("No Playlists")
                         .font(.title3)
 
-                    Text(
+                    GlowText(
                         "Create a playlist to get started."
                     )
                     .foregroundStyle(.secondary)
@@ -301,6 +314,7 @@ Button {
                                 .padding(.leading, 56)
                         }
                     }
+                    .background(GlowLaserScrollViewBridge())
                 }
             }
         }
@@ -317,7 +331,7 @@ Button {
             spacing: 16
         ) {
 
-            Text("Rename Playlist")
+            GlowText("Rename Playlist")
                 .font(.headline)
 
             TextField(

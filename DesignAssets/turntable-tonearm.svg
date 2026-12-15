@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 160" width="120" height="160">
+  <defs>
+    <linearGradient id="metalGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#9e9e9e" />
+      <stop offset="50%" stop-color="#f5f5f5" />
+      <stop offset="100%" stop-color="#757575" />
+    </linearGradient>
+    <filter id="dropShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="2" dy="4" stdDeviation="3" flood-opacity="0.3" />
+    </filter>
+  </defs>
+  <g filter="url(#dropShadow)">
+    <circle cx="85" cy="30" r="18" fill="#333333" stroke="#666666" stroke-width="2" />
+    <circle cx="85" cy="30" r="10" fill="url(#metalGrad)" />
+    <rect x="78" y="8" width="14" height="10" rx="2" fill="#424242" />
+    <path d="M85 40 C85 65, 75 75, 65 90 L42 125" fill="none" stroke="url(#metalGrad)" stroke-width="5" stroke-linecap="round" />
+    <g transform="translate(42, 125) rotate(33)">
+      <rect x="-6" y="0" width="12" height="22" rx="2" fill="#212121" />
+      <path d="M6 8 L14 12" stroke="#bdbdbd" stroke-width="2" stroke-linecap="round" />
+      <polygon points="-2,22 2,22 0,27" fill="#e53935" />
+    </g>
+  </g>
+</svg>

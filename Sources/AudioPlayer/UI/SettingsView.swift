@@ -22,6 +22,8 @@ struct SettingsView: View {
             _selectedSection = State(initialValue: .library)
         case "others":
             _selectedSection = State(initialValue: .others)
+        case "animation":
+            _selectedSection = State(initialValue: .others)
         case "nowPlaying":
             _selectedSection = State(initialValue: .nowPlaying)
         default:
@@ -31,23 +33,19 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                sectionButton(
-                    title: "Now Playing",
-                    section: .nowPlaying
-                )
-
-                sectionButton(
-                    title: "Library",
-                    section: .library
-                )
-
-                sectionButton(
-                    title: "Others",
-                    section: .others
-                )
+            JellyRadioBar(
+                options: [
+                    JellyRadioOption(value: SettingsSection.nowPlaying, title: "Now Playing"),
+                    JellyRadioOption(value: SettingsSection.library, title: "Library"),
+                    JellyRadioOption(value: SettingsSection.others, title: "Others")
+                ],
+                selection: selectedSection,
+                isEnabled: appController.settings.enableLiquidGlass
+            ) { section in
+                requestSectionChange(to: section)
             }
-            .padding()
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
 
             Divider()
 
@@ -82,10 +80,11 @@ struct SettingsView: View {
                     appController.dismissSettingsSaveError()
                 }
             } message: {
-                Text(appController.settingsSaveErrorMessage ?? "An unknown error occurred while saving settings.")
+                GlowText(appController.settingsSaveErrorMessage ?? "An unknown error occurred while saving settings.")
             }
         }
         .navigationTitle("Settings")
+        .toggleStyle(EnhancedCheckboxToggleStyle())
         .onChange(of: selectedSection) { _, newSection in
             persistSection(newSection)
         }
@@ -108,7 +107,7 @@ struct SettingsView: View {
                 }
             }
         } message: {
-            Text("You have unsaved changes. Do you want to leave without saving?")
+            GlowText("You have unsaved changes. Do you want to leave without saving?")
         }
         .onDisappear {
             appController.setSettingsHasUnsavedChanges(false)
@@ -122,7 +121,7 @@ struct SettingsView: View {
         Button {
             requestSectionChange(to: section)
         } label: {
-            Text(title)
+            GlowText(title)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .background(

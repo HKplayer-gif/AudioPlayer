@@ -10,12 +10,13 @@ let toolchainComplexHeader = "/Library/Developer/CommandLineTools/usr/include/c+
 let needsSDKCxxHeaderFallback =
     !FileManager.default.fileExists(atPath: toolchainComplexHeader)
     && FileManager.default.fileExists(atPath: sdkCxxHeaders + "/complex")
+var commonCxxSettings: [CXXSetting] = []
+if needsSDKCxxHeaderFallback {
+    commonCxxSettings.append(.unsafeFlags(["-isystem", sdkCxxHeaders]))
+}
 var signalsmithCxxSettings: [CXXSetting] = [
     .headerSearchPath("../../Vendor/SignalsmithStretch/include")
-]
-if needsSDKCxxHeaderFallback {
-    signalsmithCxxSettings.append(.unsafeFlags(["-isystem", sdkCxxHeaders]))
-}
+] + commonCxxSettings
 
 let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 
@@ -41,7 +42,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AudioPlayer",
-            dependencies: ["SoundTouchPlayback", "SignalsmithPlayback", "EssentiaBridge"],
+            dependencies: ["SoundTouchPlayback", "SignalsmithPlayback", "EssentiaBridge", "AudioAnalysisBridge"],
             resources: [
                 .process("Resources")
             ]
@@ -88,6 +89,12 @@ let package = Package(
             path: "Sources/SignalsmithBridge",
             publicHeadersPath: "include",
             cxxSettings: signalsmithCxxSettings
+        ),
+        .target(
+            name: "AudioAnalysisBridge",
+            path: "Sources/AudioAnalysisBridge",
+            publicHeadersPath: "include",
+            cxxSettings: commonCxxSettings
         ),
         .target(
             name: "EssentiaBridge",

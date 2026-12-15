@@ -94,6 +94,8 @@ final class ScreenEffectController {
         let triggerChanged =
             settings.screenEffectTriggerKeyCode != newSettings.screenEffectTriggerKeyCode
             || settings.screenEffectTriggerShift != newSettings.screenEffectTriggerShift
+            || settings.animationTriggerKeyCode != newSettings.animationTriggerKeyCode
+            || settings.animationTriggerShift != newSettings.animationTriggerShift
         let bpmAvailabilityChanged = settings.bpmKeyEnabled != newSettings.bpmKeyEnabled
         let beatRateChanged = settings.screenEffectBeatRateMultiplier != newSettings.screenEffectBeatRateMultiplier
 
@@ -145,7 +147,11 @@ final class ScreenEffectController {
     }
 
     private func updateHotKeyRegistration() {
-        guard settings.bpmKeyEnabled else {
+        // Prevent only an identical Command(+Shift)+key chord. Matching key
+        // codes with different modifier combinations remain valid.
+        guard settings.bpmKeyEnabled,
+              !(settings.screenEffectTriggerKeyCode == settings.animationTriggerKeyCode
+                && settings.screenEffectTriggerShift == settings.animationTriggerShift) else {
             hotKeyManager.unregister()
             return
         }

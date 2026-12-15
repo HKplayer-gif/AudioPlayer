@@ -21,11 +21,7 @@ final class StateStore {
         )[0]
     }
 
-    private static var appDirectoryName: String {
-        Bundle.main.bundleIdentifier == "com.audioplayer.internal-test"
-            ? "AudioPlayer-Internal-Test"
-            : "AudioPlayer"
-    }
+    private static let appDirectoryName = "AudioPlayer"
 
     static var userDataDirectoryURL: URL {
         applicationSupportDirectory
