@@ -17,8 +17,7 @@ struct LibraryRow: View {
     let onActivate: () -> Void
 
     @State private var isHovered = false
-    @Environment(AppController.self) private var appController
-    private var appControllerAnimationEnabled: Bool { appController.isEnhancedAnimationEnabled }
+    @Environment(\.visualStyleContext) private var visualStyle
 
     init(
         title: String,
@@ -115,7 +114,7 @@ struct LibraryRow: View {
             }
         }
         .overlay {
-            if appControllerAnimationEnabled && isHovered {
+            if visualStyle.usesEnhancedAppearance && isHovered {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(EnhancedPalette.edgeGlow.opacity(0.78), lineWidth: 0.75)
                     .shadow(color: EnhancedPalette.edgeGlow.opacity(0.34), radius: 4)
@@ -133,15 +132,18 @@ struct LibraryRow: View {
 
             isHovered = hovering
         }
+        .onChange(of: visualStyle.usesEnhancedAppearance) { _, _ in
+            isHovered = false
+        }
     }
 
     private var backgroundColor: Color {
-        if appController.isEnhancedAnimationEnabled {
+        if visualStyle.usesEnhancedAppearance {
             if isActivated || isSelected {
-                return EnhancedPalette.hover(themeHex: appController.settings.animationThemeColorHex)
+                return EnhancedPalette.hover(themeHex: visualStyle.theme.themeColorHex)
             }
             if isHovered {
-                return EnhancedPalette.raised(themeHex: appController.settings.animationThemeColorHex)
+                return EnhancedPalette.raised(themeHex: visualStyle.theme.themeColorHex)
             }
             return Color.clear
         }

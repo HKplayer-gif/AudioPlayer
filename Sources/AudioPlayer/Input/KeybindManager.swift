@@ -97,29 +97,10 @@ final class KeybindManager {
         return isEventTapActive
     }
 
-    func canApplySettings(_ settings: SettingsState) -> Bool {
-        // Always re-read the live TCC state before requesting. This avoids
-        // prompting again when macOS has granted permission but the UI has
-        // not refreshed yet.
-        // Refresh the live system state first. This also revalidates an
-        // existing tap and catches a permission grant made moments ago.
-        let permissionGranted = refreshAccessibilityPermission()
-        let willNeedAuxiliaryTap = settings.quickKeysEnabled &&
-            (settings.mouseSideButtonsEnabled || settings.shiftF7F9SideButtonsEnabled)
+    // Saving keybind preferences is independent of Accessibility permission.
+    // updateSettings() stores the requested configuration and startMonitoring()
+    // activates auxiliary input only when macOS currently permits it.
 
-        guard willNeedAuxiliaryTap, !permissionGranted else {
-            return true
-        }
-
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
-        let statusAfterPrompt = AXIsProcessTrusted()
-        NSLog(
-            "AudioPlayer Keybind: Accessibility prompt requested; trusted after refresh=%@.",
-            statusAfterPrompt ? "YES" : "NO"
-        )
-        return true
-    }
 
     func openAccessibilitySettings() {
         let url = URL(
@@ -153,7 +134,6 @@ final class KeybindManager {
         }
 
         guard AXIsProcessTrusted() else {
-            NSLog("AudioPlayer Keybind: Accessibility is unavailable; Carbon keyboard shortcuts remain active, auxiliary input fallback is not started.")
             return
         }
 
@@ -204,7 +184,6 @@ final class KeybindManager {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         isEventTapActive = CGEvent.tapIsEnabled(tap: tap)
-        NSLog("AudioPlayer Keybind: auxiliary event tap active=%@.", isEventTapActive ? "YES" : "NO")
     }
 
     private func reenableDisabledEventTap() {
@@ -275,9 +254,13 @@ final class KeybindManager {
         }
     }
 
-    deinit {
+    func shutdown() {
         stopMouseMonitoring()
         keyboardHotKeyManager.shutdown()
+    }
+
+    deinit {
+        shutdown()
     }
 }
 
@@ -306,13 +289,6 @@ private final class KeyboardHotKeyManager {
             register(keyCode: UInt32(kVK_LeftArrow), modifiers: 0, id: 4, action: .seekBackward)
             register(keyCode: UInt32(kVK_RightArrow), modifiers: 0, id: 5, action: .seekForward)
         }
-        NSLog(
-            "AudioPlayer Keybind: Carbon registrations active=%ld; QuickKeys=%@ ArrowSeek=%@ AppActive=%@. Media keys use system commands; Shift+Previous/Next use the auxiliary tap.",
-            hotKeys.count,
-            quickKeysEnabled ? "ON" : "OFF",
-            arrowSeekingEnabled ? "ON" : "OFF",
-            applicationActive ? "YES" : "NO"
-        )
     }
 
     private func installEventHandler() {

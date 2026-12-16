@@ -28,7 +28,7 @@ final class SettingsStore {
         let url = defaultSettingsResourceURL()
 
         guard let url else {
-            
+
             return .default
         }
 
@@ -37,7 +37,7 @@ final class SettingsStore {
                   SettingsState.self,
                   from: data
               ) else {
-            
+
             return .default
         }
 
@@ -90,27 +90,38 @@ final class SettingsStore {
     }
 
     func loadUserSettings() -> SettingsState? {
-        let data: Data
+        if let currentData = try? Data(contentsOf: userSettingsURL),
+           let currentSettings = decodeSettings(from: currentData) {
+            return currentSettings
+        }
 
-        if let currentData = try? Data(contentsOf: userSettingsURL) {
-            data = currentData
-        } else if let legacyData = try? Data(contentsOf: legacyUserSettingsURL) {
-            data = legacyData
-
-            do {
-                try FileManager.default.createDirectory(
-                    at: userSettingsURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try legacyData.write(to: userSettingsURL, options: .atomic)
-                try FileManager.default.removeItem(at: legacyUserSettingsURL)
-            } catch {
-                
-            }
-        } else {
+        guard let legacyData = try? Data(contentsOf: legacyUserSettingsURL),
+              let legacySettings = decodeSettings(from: legacyData) else {
             return nil
         }
 
+        do {
+            try FileManager.default.createDirectory(
+                at: userSettingsURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try legacyData.write(to: userSettingsURL, options: .atomic)
+
+            // Do not remove the source until the destination can be read and decoded.
+            let verifiedData = try Data(contentsOf: userSettingsURL)
+            guard decodeSettings(from: verifiedData) != nil else {
+                return legacySettings
+            }
+
+            try FileManager.default.removeItem(at: legacyUserSettingsURL)
+        } catch {
+            // The legacy source remains intact when migration cannot be verified.
+        }
+
+        return legacySettings
+    }
+
+    private func decodeSettings(from data: Data) -> SettingsState? {
         if let settings = try? JSONDecoder().decode(
             SettingsState.self,
             from: data
@@ -137,17 +148,12 @@ final class SettingsStore {
             quickKeysEnabled: true,
             arrowKeySeekingEnabled: false,
             seekStep: .fiveSeconds,
-            quickTrackNavigationEnabled:
-                legacy.trackNavigationKeybindEnabled,
+            quickTrackNavigationEnabled: legacy.trackNavigationKeybindEnabled,
             f7RestartBehaviorEnabled: false,
-            quickPlayPauseEnabled:
-                legacy.playPauseKeybindEnabled,
-            mouseSideButtonsEnabled:
-                false,
-            mouseSideButtonsReversed:
-                false,
-            shiftF7F9SideButtonsEnabled:
-                false,
+            quickPlayPauseEnabled: legacy.playPauseKeybindEnabled,
+            mouseSideButtonsEnabled: false,
+            mouseSideButtonsReversed: false,
+            shiftF7F9SideButtonsEnabled: false,
             mouseSideButtonAction: .pitch,
             pitchAdjustmentAccuracy: .semitone,
             speedAdjustmentStep: 0.10,

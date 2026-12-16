@@ -4,32 +4,50 @@ import AudioAnalysisBridge
 import Foundation
 import Observation
 
+private let spectrumUpdateInterval: TimeInterval = 0.050
+
 @Observable
 final class SpectrumDisplayModel {
     private(set) var levels: [Float] = Array(repeating: 0, count: 48)
+    private(set) var previousLevels: [Float] = Array(repeating: 0, count: 48)
+    private(set) var lastUpdateDate = Date()
 
     func update(_ newLevels: [Float]) {
+
         guard newLevels != levels else { return }
+        previousLevels = levels
         levels = newLevels
+        lastUpdateDate = Date()
+
+    }
+
+    func interpolatedLevels(at date: Date) -> [Float] {
+
+        let fraction = Float(
+            min(max(date.timeIntervalSince(lastUpdateDate) / spectrumUpdateInterval, 0), 1))
+        return zip(previousLevels, levels).map { previous, current in
+            previous + (current - previous) * fraction
+        }
+
+    }
+
+    func reset() {
+        let silence = Array(repeating: Float.zero, count: 48)
+        previousLevels = silence
+        levels = silence
+        lastUpdateDate = Date()
     }
 }
 
-struct AudioTapDiagnosticsSnapshot: Sendable {
-    let callbackCount: UInt64
-    let maxCallbackDurationNanoseconds: UInt64
-    let lateIntervals: UInt64
-    let maxIntervalNanoseconds: UInt64
-    let analysisDroppedFrames: UInt64
-    let playbackState: String
-    let processingMode: String
-    let processingAlgorithm: String
-}
 
 final class SpectrumMonitor: @unchecked Sendable {
     private static let fftSize = 4096
     private static let log2FFTSize = vDSP_Length(12)
     private static let bandCount = 48
     private static let ringCapacity: UInt32 = 32768
+    private static let analysisInterval = spectrumUpdateInterval
+    private static let attackTimeConstant: TimeInterval = 0.065
+    private static let releaseTimeConstant: TimeInterval = 0.210
 
     var onLevelsChanged: (([Float]) -> Void)?
 
@@ -86,55 +104,94 @@ final class SpectrumMonitor: @unchecked Sendable {
         )
     }
 
-    func diagnosticsSnapshot() -> AudioTapDiagnosticsSnapshot {
-        guard let ring else {
-            return AudioTapDiagnosticsSnapshot(callbackCount: 0, maxCallbackDurationNanoseconds: 0, lateIntervals: 0, maxIntervalNanoseconds: 0, analysisDroppedFrames: 0, playbackState: "unknown", processingMode: "unknown", processingAlgorithm: "unknown")
-        }
-        var callbacks: UInt64 = 0
-        var maximumDuration: UInt64 = 0
-        var late: UInt64 = 0
-        var maximumInterval: UInt64 = 0
-        var dropped: UInt64 = 0
-        ap_audio_sample_ring_get_stats(ring, &callbacks, &maximumDuration, &late, &maximumInterval, &dropped)
-        return AudioTapDiagnosticsSnapshot(
-            callbackCount: callbacks,
-            maxCallbackDurationNanoseconds: maximumDuration,
-            lateIntervals: late,
-            maxIntervalNanoseconds: maximumInterval,
-            analysisDroppedFrames: dropped,
-            playbackState: "unknown",
-            processingMode: "unknown",
-            processingAlgorithm: "unknown"
-        )
-    }
 
     func setState(active: Bool, playing: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
-            self.isPlaying = playing
-
-            guard self.isActive != active else { return }
+            let previousActive = self.isActive
+            let previousPlaying = self.isPlaying
+            guard previousActive != active || previousPlaying != playing else { return }
             self.isActive = active
-
-            if let ring = self.ring {
-                ap_audio_sample_ring_set_enabled(ring, active ? 1 : 0)
-                ap_audio_sample_ring_discard(ring)
-            }
-
-            if active {
-                self.windowWriteIndex = 0
-                self.windowSampleCount = 0
-                self.noInputTicks = 0
-                self.startTimer()
-            } else {
-                self.stopTimer()
-            }
+            self.isPlaying = playing
+            self.synchronizeProcessingState(
+                previousActive: previousActive,
+                previousPlaying: previousPlaying
+            )
         }
     }
 
     func setPlaying(_ playing: Bool) {
         queue.async { [weak self] in
-            self?.isPlaying = playing
+            guard let self, self.isPlaying != playing else { return }
+            let previousActive = self.isActive
+            let previousPlaying = self.isPlaying
+            self.isPlaying = playing
+            self.synchronizeProcessingState(
+                previousActive: previousActive,
+                previousPlaying: previousPlaying
+            )
+        }
+    }
+
+    private func synchronizeProcessingState(
+        previousActive: Bool,
+        previousPlaying: Bool
+    ) {
+        guard isActive else {
+            if let ring {
+                ap_audio_sample_ring_set_enabled(ring, 0)
+                ap_audio_sample_ring_discard(ring)
+            }
+            stopTimer()
+            resetAnalysisBuffers()
+            publishSilence()
+            return
+        }
+
+        let shouldCaptureAudio = isPlaying
+        if let ring {
+            ap_audio_sample_ring_set_enabled(ring, shouldCaptureAudio ? 1 : 0)
+            if shouldCaptureAudio != previousPlaying || !previousActive {
+                ap_audio_sample_ring_discard(ring)
+            }
+        }
+
+        if shouldCaptureAudio {
+            if !previousActive || !previousPlaying {
+                resetAnalysisBuffers()
+                lastPublishedLevels = Array(repeating: -1, count: Self.bandCount)
+            }
+            startTimer()
+        } else {
+            if previousPlaying {
+                windowWriteIndex = 0
+                windowSampleCount = 0
+                noInputTicks = 0
+                targetLevels = Array(repeating: 0, count: Self.bandCount)
+            }
+            if smoothedLevels.contains(where: { $0 > 0.001 }) {
+                startTimer()
+            } else {
+                stopTimer()
+                resetAnalysisBuffers()
+                publishSilence()
+            }
+        }
+    }
+
+    private func resetAnalysisBuffers() {
+        windowWriteIndex = 0
+        windowSampleCount = 0
+        noInputTicks = 0
+        targetLevels = Array(repeating: 0, count: Self.bandCount)
+        smoothedLevels = Array(repeating: 0, count: Self.bandCount)
+    }
+
+    private func publishSilence() {
+        let silence = Array(repeating: Float.zero, count: Self.bandCount)
+        lastPublishedLevels = silence
+        DispatchQueue.main.async { [weak self] in
+            self?.onLevelsChanged?(silence)
         }
     }
 
@@ -153,7 +210,12 @@ final class SpectrumMonitor: @unchecked Sendable {
     private func startTimer() {
         guard timer == nil else { return }
         let source = DispatchSource.makeTimerSource(queue: queue)
-        source.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50), leeway: .milliseconds(8))
+        let intervalMilliseconds = Int(Self.analysisInterval * 1_000)
+        source.schedule(
+            deadline: .now() + .milliseconds(intervalMilliseconds),
+            repeating: .milliseconds(intervalMilliseconds),
+            leeway: .milliseconds(8)
+        )
         source.setEventHandler { [weak self] in
             self?.processFrame()
         }
@@ -168,52 +230,67 @@ final class SpectrumMonitor: @unchecked Sendable {
     }
 
     private func processFrame() {
-        guard isActive else { return }
 
-        var receivedSamples = 0
-        if let ring {
-            receivedSamples = inputSamples.withUnsafeMutableBufferPointer { pointer in
-                guard let base = pointer.baseAddress else { return 0 }
-                return Int(ap_audio_sample_ring_read_latest(
-                    ring,
-                    base,
-                    UInt32(pointer.count)
-                ))
-            }
+        guard isActive else {
+            stopTimer()
+            return
         }
 
-        if receivedSamples > 0 {
-            noInputTicks = 0
-            for index in 0..<receivedSamples {
-                windowSamples[windowWriteIndex] = inputSamples[index]
-                windowWriteIndex = (windowWriteIndex + 1) % Self.fftSize
-                windowSampleCount = min(windowSampleCount + 1, Self.fftSize)
-            }
-            if windowSampleCount == Self.fftSize {
-                analyzeWindow()
-            }
-        } else {
-            noInputTicks += 1
-            if !isPlaying || noInputTicks >= 4 {
-                for index in 0..<Self.bandCount {
-                    targetLevels[index] = 0
+        if isPlaying {
+            var receivedSamples = 0
+            if let ring {
+                receivedSamples = inputSamples.withUnsafeMutableBufferPointer { pointer in
+                    guard let base = pointer.baseAddress else { return 0 }
+                    return Int(
+                        ap_audio_sample_ring_read_latest(
+                            ring,
+                            base,
+                            UInt32(pointer.count)
+                        ))
                 }
             }
+
+            if receivedSamples > 0 {
+                noInputTicks = 0
+                for index in 0..<receivedSamples {
+                    windowSamples[windowWriteIndex] = inputSamples[index]
+                    windowWriteIndex = (windowWriteIndex + 1) % Self.fftSize
+                    windowSampleCount = min(windowSampleCount + 1, Self.fftSize)
+                }
+                if windowSampleCount == Self.fftSize {
+                    analyzeWindow()
+                }
+            } else {
+                noInputTicks += 1
+                if noInputTicks >= 4 {
+                    targetLevels = Array(repeating: 0, count: Self.bandCount)
+                }
+            }
+        } else {
+            // Playback is paused: release the last visible levels without reading
+            // the audio ring or executing another FFT.
+            targetLevels = Array(repeating: 0, count: Self.bandCount)
         }
 
-        // A slower attack prevents isolated transients from making bars jump
-        // abruptly; the longer release gives the spectrum a continuous falloff.
-        let attack = Float(1.0 - exp(-0.050 / 0.14))
-        let release = Float(1.0 - exp(-0.050 / 0.44))
+        let attack = Float(1.0 - exp(-Self.analysisInterval / Self.attackTimeConstant))
+        let release = Float(1.0 - exp(-Self.analysisInterval / Self.releaseTimeConstant))
         for index in 0..<Self.bandCount {
             let target = targetLevels[index]
             let current = smoothedLevels[index]
             let coefficient = target > current ? attack : release
-            var next = current + (target - current) * coefficient
-            if !isPlaying, current > 0.02 {
-                next = max(next, 0.012)
-            }
+            let next = current + (target - current) * coefficient
             smoothedLevels[index] = min(max(next, 0), 1)
+        }
+
+        if !isPlaying && smoothedLevels.allSatisfy({ $0 <= 0.001 }) {
+            let shouldPublish = lastPublishedLevels.contains(where: { $0 > 0 })
+            smoothedLevels = Array(repeating: 0, count: Self.bandCount)
+            lastPublishedLevels = Array(repeating: 0, count: Self.bandCount)
+            stopTimer()
+            if shouldPublish {
+                publishSilence()
+            }
+            return
         }
 
         let snapshot = smoothedLevels
@@ -225,6 +302,7 @@ final class SpectrumMonitor: @unchecked Sendable {
         DispatchQueue.main.async { [weak self] in
             self?.onLevelsChanged?(snapshot)
         }
+
     }
 
     private func analyzeWindow() {

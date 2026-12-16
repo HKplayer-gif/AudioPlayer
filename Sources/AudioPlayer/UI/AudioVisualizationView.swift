@@ -1,17 +1,29 @@
 import SwiftUI
 
+private struct CachedWaveformPath {
+    let identity: UUID
+    let width: CGFloat
+    let height: CGFloat
+    let path: Path
+}
+
 struct AudioVisualizationView: View {
     let analysis: WaveformAnalysis?
     let progress: TimeInterval
     let duration: TimeInterval
     let themeHex: UInt32
     let secondaryHex: UInt32
+    let beatPulseTimes: [TimeInterval]
+    let isPlaying: Bool
+    let isRenderingAllowed: Bool
     let onScrub: (TimeInterval) -> Void
     let onSeek: (TimeInterval) -> Void
 
     @State private var dragProgress: TimeInterval?
-    @State private var revealProgress: CGFloat = 0
-    @State private var waveformOpacity: Double = 0
+    @State private var revealStartedAt: Date?
+    @State private var revealedAnalysisIdentity: UUID?
+    @State private var revealIsAnimating = false
+    @State private var cachedWaveformPath: CachedWaveformPath?
 
     private var analysisIdentity: UUID? { analysis?.identity }
 
@@ -23,13 +35,32 @@ struct AudioVisualizationView: View {
         GeometryReader { geometry in
             TimelineView(
                 .animation(
-                    minimumInterval: 1.0 / 60.0,
-                    paused: analysis == nil || (revealProgress >= 1 && waveformOpacity >= 1)
+                    minimumInterval: 0.1,
+                    paused: !isRenderingAllowed
+                        || duration <= 0
+                        || (!revealIsAnimating && (!isPlaying || displayedProgress >= duration))
                 )
-            ) { _ in
+            ) { timeline in
                 Canvas(opaque: false, colorMode: .linear) { context, size in
-                    drawWaveform(in: &context, size: size)
+
+                    drawWaveform(in: &context, size: size, date: timeline.date)
+
                 }
+            }
+            // A new Canvas identity is inserted only when analysis data exists
+            // or when a genuinely new analysis result replaces it.
+            .id(analysisIdentity)
+            .onAppear {
+                rebuildWaveformPath(analysis: analysis, size: geometry.size)
+                beginWaveformRevealIfNeeded(pixelWidth: geometry.size.width)
+            }
+            .onChange(of: analysisIdentity) { _, _ in
+                rebuildWaveformPath(analysis: analysis, size: geometry.size)
+                beginWaveformRevealIfNeeded(pixelWidth: geometry.size.width)
+            }
+            .onChange(of: geometry.size.width) { _, _ in
+                rebuildWaveformPath(analysis: analysis, size: geometry.size)
+                beginWaveformRevealIfNeeded(pixelWidth: geometry.size.width)
             }
             .contentShape(Rectangle())
             .gesture(
@@ -61,105 +92,166 @@ struct AudioVisualizationView: View {
         }
         .frame(height: 88)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .onAppear {
-            beginWaveformReveal()
-        }
-        .onChange(of: analysisIdentity) { _, _ in
-            beginWaveformReveal()
-        }
         .onDisappear {
-            revealProgress = 0
+            revealIsAnimating = false
         }
     }
 
-    private func drawWaveform(in context: inout GraphicsContext, size: CGSize) {
+    private func drawWaveform(in context: inout GraphicsContext, size: CGSize, date: Date) {
         guard duration > 0, size.width > 0, size.height > 0 else { return }
 
         let centerY = size.height * 0.5
         let progressFraction = min(max(displayedProgress / duration, 0), 1)
 
-        // Always show a full-width white progress line while waveform data is
-        // unavailable. It cross-fades into the waveform when cached analysis arrives.
-        var fallbackLine = Path()
-        fallbackLine.move(to: CGPoint(x: 0, y: centerY))
-        fallbackLine.addLine(to: CGPoint(x: size.width, y: centerY))
-        context.drawLayer { layer in
-            layer.addFilter(.shadow(color: .white.opacity(0.25), radius: 2))
-            layer.stroke(
-                fallbackLine,
-                with: .color(.white.opacity(0.82 * (1 - waveformOpacity))),
-                lineWidth: 1.35
+        // The reveal is vertical only: the waveform always spans the full width
+        // and expands upward/downward from its centerline over 0.75 seconds.
+        // If the reveal lifecycle has not started, render real data fully visible.
+        let revealElapsed = revealStartedAt.map { max(0, date.timeIntervalSince($0)) } ?? .infinity
+        let verticalLinear = min(revealElapsed / 0.75, 1)
+        let verticalExpansion = 1 - pow(1 - verticalLinear, 3)
+        let waveformOpacity = Double(verticalExpansion)
+
+        let previousPulse = beatPulseTimes.last(where: { $0 <= displayedProgress })
+        let pulseAge = isPlaying
+            ? (previousPulse.map { displayedProgress - $0 } ?? .infinity)
+            : .infinity
+        let pulseEnvelope = pulseAge >= 0 && pulseAge < 0.32
+            ? 1 - pulseAge / 0.32
+            : 0.0
+
+        // The same grayscale pulse/sheeen gradient is shared by the unplayed
+        // waveform and unplayed centerline, so the line remains a real part of
+        // the progress visualization even before waveform analysis is ready.
+        let shineCenter = 1.18 - CGFloat(min(max(pulseAge / 0.32, 0), 1)) * 1.36
+        let shineHalfWidth: CGFloat = 0.20
+        let baseGray = Double(0x7F)
+        let highlightGray = baseGray + (Double(0xBF) - baseGray) * pulseEnvelope
+        let stops: [Gradient.Stop] = (0...8).map { index in
+            let location = CGFloat(index) / 8
+            let distance = abs(location - shineCenter) / shineHalfWidth
+            let falloff = max(0, 1 - distance)
+            let eased = falloff * falloff * (3 - 2 * falloff)
+            let channel = UInt32((baseGray + (highlightGray - baseGray) * Double(eased)).rounded())
+            let hex = (channel << 16) | (channel << 8) | channel
+            return .init(color: Color(rgbHex: hex), location: location)
+        }
+        let sheen = Gradient(stops: stops)
+        let unplayedStartX = progressFraction * size.width
+
+        var playedCenterLine = Path()
+        playedCenterLine.move(to: CGPoint(x: 0, y: centerY))
+        playedCenterLine.addLine(to: CGPoint(x: unplayedStartX, y: centerY))
+        var unplayedCenterLine = Path()
+        unplayedCenterLine.move(to: CGPoint(x: unplayedStartX, y: centerY))
+        unplayedCenterLine.addLine(to: CGPoint(x: size.width, y: centerY))
+        var centerlineContext = context
+        centerlineContext.addFilter(.shadow(color: .white.opacity(0.18), radius: 1.5))
+        centerlineContext.stroke(playedCenterLine, with: .color(Color(rgbHex: 0xFFFFFF)), lineWidth: 0.8)
+        if size.width - unplayedStartX > 0.5 {
+            centerlineContext.stroke(
+                unplayedCenterLine,
+                with: .linearGradient(
+                    sheen,
+                    startPoint: CGPoint(x: unplayedStartX, y: centerY - size.height * 0.58),
+                    endPoint: CGPoint(x: size.width, y: centerY + size.height * 0.58)
+                ),
+                lineWidth: 0.8
             )
         }
 
-        guard let analysis else { return }
-        let buckets = analysis.level(forPixelWidth: size.width)
-        guard !buckets.isEmpty else { return }
-
-        let maximumHalfHeight = min(size.height * 0.27, 23)
-        let horizontalPhase = min(max(revealProgress / 0.48, 0), 1)
-        let verticalPhase = min(max((revealProgress - 0.48) / 0.52, 0), 1)
-        let verticalExpansion = verticalPhase * verticalPhase * (3 - 2 * verticalPhase)
-        let halfRevealWidth = size.width * 0.5 * horizontalPhase
-        let revealLeft = size.width * 0.5 - halfRevealWidth
-        let revealRight = size.width * 0.5 + halfRevealWidth
-        var playedPath = Path()
-        var unplayedPath = Path()
-
-        for index in buckets.indices {
-            let bucket = buckets[index]
-            let x = CGFloat(index) / CGFloat(buckets.count) * size.width
-            guard x >= revealLeft, x <= revealRight else { continue }
-            let positive = min(max(CGFloat(max(bucket.maximum, 0)), 0), 1) * maximumHalfHeight
-            let negative = min(max(CGFloat(min(bucket.minimum, 0).magnitude), 0), 1) * maximumHalfHeight
-            let top = max(centerY - positive, centerY - maximumHalfHeight)
-            let bottom = min(centerY + negative, centerY + maximumHalfHeight)
-            if x <= progressFraction * size.width {
-                playedPath.move(to: CGPoint(x: x, y: top))
-                playedPath.addLine(to: CGPoint(x: x, y: max(top + 1, bottom)))
-            } else {
-                unplayedPath.move(to: CGPoint(x: x, y: top))
-                unplayedPath.addLine(to: CGPoint(x: x, y: max(top + 1, bottom)))
-            }
-        }
+        // Keep the centerline and its progress/pulse feedback visible while
+        // waveform analysis is pending or unavailable.
+        guard let cached = cachedWaveformPath,
+              cached.identity == analysisIdentity,
+              abs(cached.width - size.width) < 0.5,
+              abs(cached.height - size.height) < 0.5 else { return }
 
         var waveformContext = context
         waveformContext.opacity = waveformOpacity
         waveformContext.translateBy(x: 0, y: centerY)
         waveformContext.scaleBy(x: 1, y: verticalExpansion)
         waveformContext.translateBy(x: 0, y: -centerY)
-        var glowContext = waveformContext
-        glowContext.addFilter(.shadow(color: .white.opacity(0.22), radius: 2.5))
-        glowContext.stroke(playedPath, with: .color(.white), lineWidth: 1.25)
-        glowContext.stroke(unplayedPath, with: .color(.white.opacity(0.75)), lineWidth: 1.25)
 
-        // Retain the center-out reveal, but the waveform itself also has a real
-        // zero-to-one alpha transition instead of appearing at full opacity.
-        if revealProgress < 0.48 {
-            let halfLineWidth = max(1, size.width * 0.5 * horizontalPhase)
-            var centerLine = Path()
-            centerLine.move(to: CGPoint(x: size.width * 0.5 - halfLineWidth, y: centerY))
-            centerLine.addLine(to: CGPoint(x: size.width * 0.5 + halfLineWidth, y: centerY))
-            waveformContext.drawLayer { layer in
-                layer.addFilter(.shadow(color: .white.opacity(0.35), radius: 2.5))
-                layer.stroke(centerLine, with: .color(.white.opacity(0.9)), lineWidth: 1.35)
-            }
+        var playedContext = waveformContext
+        playedContext.clip(to: Path(CGRect(x: 0, y: 0, width: unplayedStartX, height: size.height)))
+        playedContext.addFilter(.shadow(color: .white.opacity(0.12), radius: 1.8))
+        playedContext.stroke(cached.path, with: .color(Color(rgbHex: 0xFFFFFF)), lineWidth: 1.25)
+
+        let unplayedWidth = size.width - unplayedStartX
+        if unplayedWidth > 0.5 {
+            var unplayedContext = waveformContext
+            unplayedContext.clip(to: Path(CGRect(
+                x: unplayedStartX,
+                y: 0,
+                width: unplayedWidth,
+                height: size.height
+            )))
+            unplayedContext.addFilter(.shadow(color: .white.opacity(0.12), radius: 1.8))
+            unplayedContext.stroke(
+                cached.path,
+                with: .linearGradient(
+                    sheen,
+                    startPoint: CGPoint(x: unplayedStartX, y: centerY - size.height * 0.58),
+                    endPoint: CGPoint(x: size.width, y: centerY + size.height * 0.58)
+                ),
+                lineWidth: 1.25
+            )
         }
     }
 
-    private func beginWaveformReveal() {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            revealProgress = 0
-            waveformOpacity = 0
+    private func rebuildWaveformPath(analysis: WaveformAnalysis?, size: CGSize) {
+
+        guard let analysis, size.width > 0, size.height > 0 else {
+            cachedWaveformPath = nil
+            return
         }
-        guard analysis != nil else { return }
-        withAnimation(.easeInOut(duration: 0.5)) {
-            revealProgress = 1
+
+        let buckets = analysis.level(forPixelWidth: size.width)
+        guard !buckets.isEmpty else {
+            cachedWaveformPath = nil
+            return
         }
-        withAnimation(.easeInOut(duration: 0.5)) {
-            waveformOpacity = 1
+
+        let centerY = size.height * 0.5
+        let maximumHalfHeight = min(size.height * 0.27, 23)
+        var path = Path()
+        for index in buckets.indices {
+            let bucket = buckets[index]
+            let x = CGFloat(index) / CGFloat(buckets.count) * size.width
+            let positive = min(max(CGFloat(max(bucket.maximum, 0)), 0), 1) * maximumHalfHeight
+            let negative =
+                min(max(CGFloat(min(bucket.minimum, 0).magnitude), 0), 1) * maximumHalfHeight
+            let top = max(centerY - positive, centerY - maximumHalfHeight)
+            let bottom = min(centerY + negative, centerY + maximumHalfHeight)
+            path.move(to: CGPoint(x: x, y: top))
+            path.addLine(to: CGPoint(x: x, y: max(top + 1, bottom)))
+        }
+
+        cachedWaveformPath = CachedWaveformPath(
+            identity: analysis.identity,
+            width: size.width,
+            height: size.height,
+            path: path
+        )
+
+    }
+
+    private func beginWaveformRevealIfNeeded(pixelWidth: CGFloat) {
+        guard let analysis,
+              !analysis.level(forPixelWidth: max(pixelWidth, 1)).isEmpty,
+              revealedAnalysisIdentity != analysis.identity else { return }
+
+        let identity = analysis.identity
+        revealedAnalysisIdentity = identity
+        revealStartedAt = Date()
+        revealIsAnimating = true
+
+        // Keep TimelineView alive for the full reveal even if playback is
+        // paused or the playhead is already at the end of the track.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(780))
+            guard revealedAnalysisIdentity == identity else { return }
+            revealIsAnimating = false
         }
     }
 

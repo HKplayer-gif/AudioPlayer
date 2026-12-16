@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 
 struct MouseInputHandler: NSViewRepresentable {
-
     let onEvent: (InputEvent) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -15,67 +14,49 @@ struct MouseInputHandler: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(
-        _ nsView: HandlerView,
-        context: Context
-    ) {
+    func updateNSView(_ nsView: HandlerView, context: Context) {
+        context.coordinator.update(onEvent: onEvent)
         nsView.coordinator = context.coordinator
     }
 
     @MainActor
     final class Coordinator {
+        private var onEvent: (InputEvent) -> Void
 
-        let onEvent: (InputEvent) -> Void
+        init(onEvent: @escaping (InputEvent) -> Void) {
+            self.onEvent = onEvent
+        }
 
-        init(
-            onEvent: @escaping (InputEvent) -> Void
-        ) {
+        func update(onEvent: @escaping (InputEvent) -> Void) {
             self.onEvent = onEvent
         }
 
         func send(_ event: InputEvent) {
-            DispatchQueue.main.async {
-                self.onEvent(event)
-            }
+            // AppKit delivers NSView mouse events on the main thread. Dispatching
+            // asynchronously here could deliver an event to a view after it changed.
+            onEvent(event)
         }
     }
 
+    @MainActor
     final class HandlerView: NSView {
+        weak var coordinator: Coordinator?
 
-        var coordinator: Coordinator?
-
-        override func mouseDown(
-            with event: NSEvent
-        ) {
-
-            guard let coordinator else {
-                return
-            }
-            if event.buttonNumber == 1 {
-                coordinator.send(.rightClick)
-                return
-            }
-
-
-            let isShiftPressed =
-                event.modifierFlags.contains(.shift)
+        override func mouseDown(with event: NSEvent) {
+            let isShiftPressed = event.modifierFlags.contains(.shift)
 
             switch event.clickCount {
             case 1:
-                coordinator.send(
-                    .leftClick(
-                        isShiftPressed: isShiftPressed
-                    )
-                )
+                coordinator?.send(.leftClick(isShiftPressed: isShiftPressed))
             case 2:
-                coordinator.send(
-                    .leftDoubleClick(
-                        isShiftPressed: isShiftPressed
-                    )
-                )
+                coordinator?.send(.leftDoubleClick(isShiftPressed: isShiftPressed))
             default:
                 break
             }
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            coordinator?.send(.rightClick)
         }
     }
 }

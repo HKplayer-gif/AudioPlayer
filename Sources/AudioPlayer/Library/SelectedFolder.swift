@@ -3,7 +3,6 @@ import Observation
 
 @Observable
 final class SelectedFolder {
-
     private let stateStore: StateStore
     private let stateFileName = "selected-folder.json"
 
@@ -11,15 +10,15 @@ final class SelectedFolder {
 
     private(set) var folderURL: URL?
     private(set) var folderWasNotFound = false
+    private(set) var folderTemporarilyUnavailable = false
+    private(set) var folderMissingPromptAcknowledged = false
 
     init(
         stateStore: StateStore = StateStore(),
         history: SelectedFolderHistory? = nil
     ) {
         self.stateStore = stateStore
-        self.history = history ?? SelectedFolderHistory(
-            stateStore: stateStore
-        )
+        self.history = history ?? SelectedFolderHistory(stateStore: stateStore)
         restore()
     }
 
@@ -27,126 +26,109 @@ final class SelectedFolder {
         folderURL?.lastPathComponent ?? "No Folder Selected"
     }
 
-    var hasFolder: Bool {
-        folderURL != nil
-    }
+    var hasFolder: Bool { folderURL != nil }
 
     func select(_ url: URL) throws {
-
-        guard isValidFolder(url) else {
-            throw SelectedFolderError.invalidFolder
+        let availability = FileAvailability.check(url)
+        guard availability == .available else {
+            throw availability == .temporarilyUnavailable
+                ? SelectedFolderError.temporarilyUnavailable
+                : SelectedFolderError.invalidFolder
         }
+        guard let isDirectory = FileAvailability.isDirectory(url) else {
+            throw SelectedFolderError.temporarilyUnavailable
+        }
+        guard isDirectory else { throw SelectedFolderError.invalidFolder }
 
         let standardizedURL = url.standardizedFileURL
-
+        // Persist first so a failed write cannot leave memory ahead of disk.
+        try stateStore.save(standardizedURL, to: stateFileName)
         folderURL = standardizedURL
         folderWasNotFound = false
-
-        try save()
-
+        folderTemporarilyUnavailable = false
+        folderMissingPromptAcknowledged = false
         history.recordSelection(standardizedURL)
     }
 
-    func refresh() -> Bool {
+    @discardableResult
+    func refresh() -> FileAvailability {
+        guard let folderURL else { return .confirmedMissing }
 
-        guard let folderURL else {
-            return false
-        }
-
-        guard isValidFolder(folderURL) else {
-
-            self.folderURL = nil
+        let availability = FileAvailability.check(folderURL)
+        switch availability {
+        case .available:
+            guard let isDirectory = FileAvailability.isDirectory(folderURL) else {
+                folderWasNotFound = false
+                folderTemporarilyUnavailable = true
+                return .temporarilyUnavailable
+            }
+            guard isDirectory else {
+                folderWasNotFound = true
+                folderTemporarilyUnavailable = false
+                return .confirmedMissing
+            }
+            folderWasNotFound = false
+            folderTemporarilyUnavailable = false
+            folderMissingPromptAcknowledged = false
+        case .confirmedMissing:
+            if !folderWasNotFound {
+                folderMissingPromptAcknowledged = false
+            }
             folderWasNotFound = true
+            folderTemporarilyUnavailable = false
+        case .temporarilyUnavailable:
+            folderWasNotFound = false
+            folderTemporarilyUnavailable = true
+        }
+        return availability
+    }
 
-            try? save()
-
+    @discardableResult
+    func clearSelection() -> Bool {
+        do {
+            try stateStore.remove(stateFileName)
+        } catch {
             return false
         }
-
+        folderURL = nil
+        folderWasNotFound = false
+        folderTemporarilyUnavailable = false
+        folderMissingPromptAcknowledged = false
         return true
     }
 
-    func clearSelection() {
-
-        folderURL = nil
-        folderWasNotFound = false
-
-        try? save()
-    }
-
-    func clearFolderNotFoundState() {
-        folderWasNotFound = false
+    func acknowledgeFolderNotFound() {
+        folderMissingPromptAcknowledged = true
     }
 
     private func restore() {
-
-        guard let savedURL = stateStore.load(
-            URL.self,
-            from: stateFileName
-        ) else {
-
+        guard let savedURL = stateStore.load(URL.self, from: stateFileName) else {
             folderURL = nil
-            folderWasNotFound = false
-
-            return
-        }
-
-        guard isValidFolder(savedURL) else {
-
-            folderURL = nil
-            folderWasNotFound = true
-
-            try? save()
-
             return
         }
 
         folderURL = savedURL.standardizedFileURL
-        folderWasNotFound = false
+        _ = refresh()
 
-        if !history.contains(folderURL!) {
-            history.recordSelection(folderURL!)
+        if folderURL != nil,
+           FileAvailability.check(savedURL) == .available,
+           FileAvailability.isDirectory(savedURL) == true,
+           !history.contains(savedURL) {
+            history.recordSelection(savedURL)
         }
-    }
-
-    private func save() throws {
-
-        if let folderURL {
-
-            try stateStore.save(
-                folderURL,
-                to: stateFileName
-            )
-
-        } else {
-
-            try stateStore.remove(stateFileName)
-        }
-    }
-
-    private func isValidFolder(_ url: URL) -> Bool {
-
-        var isDirectory: ObjCBool = false
-
-        let exists = FileManager.default.fileExists(
-            atPath: url.path,
-            isDirectory: &isDirectory
-        )
-
-        return exists && isDirectory.boolValue
     }
 }
 
 enum SelectedFolderError: LocalizedError {
-
     case invalidFolder
+    case temporarilyUnavailable
 
     var errorDescription: String? {
-
         switch self {
-
         case .invalidFolder:
             return "The selected location is not a valid folder."
+        case .temporarilyUnavailable:
+            return "The selected folder is temporarily unavailable. Check that its volume is connected and accessible."
         }
     }
 }

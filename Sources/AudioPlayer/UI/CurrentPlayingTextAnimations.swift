@@ -4,7 +4,7 @@ import SwiftUI
 /// and baseline metrics. The reveal key changes per track, not per metadata value,
 /// so asynchronous metadata updates cannot restart fields out of sequence.
 struct CurrentPlayingSplitText: View {
-    @Environment(AppController.self) private var appController
+    @Environment(\.visualStyleContext) private var visualStyle
     let text: String
     var maxLines: Int = 1
     var revealDelay: Double = 0
@@ -15,11 +15,11 @@ struct CurrentPlayingSplitText: View {
     var body: some View {
         Text(verbatim: text)
             .lineLimit(maxLines)
-            .opacity(appController.isEnhancedAnimationEnabled ? (hasRevealed ? 1 : 0) : 1)
-            .offset(y: appController.isEnhancedAnimationEnabled && !hasRevealed ? 10 : 0)
+            .opacity(visualStyle.motion.allowsDecorativeMotion ? (hasRevealed ? 1 : 0) : 1)
+            .offset(y: visualStyle.motion.allowsDecorativeMotion && !hasRevealed ? 10 : 0)
             .animation(.easeOut(duration: 0.42), value: hasRevealed)
-            .task(id: "\(revealKey)|\(appController.isEnhancedAnimationEnabled)|\(maxLines)|\(revealDelay)") {
-            guard appController.isEnhancedAnimationEnabled else {
+            .task(id: "\(revealKey)|\(visualStyle.motion.allowsDecorativeMotion)|\(maxLines)|\(revealDelay)") {
+            guard visualStyle.motion.allowsDecorativeMotion else {
                 hasRevealed = true
                 return
             }
@@ -37,20 +37,20 @@ struct CurrentPlayingSplitText: View {
 /// Delays a complete metadata value (including animated BPM content) on the
 /// same per-track reveal timeline used by CurrentPlayingSplitText.
 struct CurrentPlayingReveal<Content: View>: View {
-    @Environment(AppController.self) private var appController
+    @Environment(\.visualStyleContext) private var visualStyle
     let revealKey: String
     let delay: Double
-    @ViewBuilder var content: () -> Content
+    @ViewBuilder var content: (Bool) -> Content
 
     @State private var hasRevealed = false
 
     var body: some View {
-        content()
-            .opacity(appController.isEnhancedAnimationEnabled ? (hasRevealed ? 1 : 0) : 1)
-            .offset(y: appController.isEnhancedAnimationEnabled && !hasRevealed ? 10 : 0)
+        content(hasRevealed || !visualStyle.motion.allowsDecorativeMotion)
+            .opacity(visualStyle.motion.allowsDecorativeMotion ? (hasRevealed ? 1 : 0) : 1)
+            .offset(y: visualStyle.motion.allowsDecorativeMotion && !hasRevealed ? 10 : 0)
             .animation(.easeOut(duration: 0.42), value: hasRevealed)
-            .task(id: "\(revealKey)|\(appController.isEnhancedAnimationEnabled)|\(delay)") {
-                guard appController.isEnhancedAnimationEnabled else {
+            .task(id: "\(revealKey)|\(visualStyle.motion.allowsDecorativeMotion)|\(delay)") {
+                guard visualStyle.motion.allowsDecorativeMotion else {
                     hasRevealed = true
                     return
                 }
@@ -69,8 +69,10 @@ struct CurrentPlayingReveal<Content: View>: View {
 /// no more than about 90 visible updates. New targets continue from the current
 /// interpolated value rather than restarting on every small speed adjustment.
 struct CountUpNumberText: View {
+    @Environment(AppController.self) private var appController
     let value: Double
     var initialDelay: Double = 0.25
+    var isRevealed: Bool = true
 
     @State private var hasStartedOnce = false
     @State private var fromValue = 0.0
@@ -79,7 +81,10 @@ struct CountUpNumberText: View {
     @State private var isAnimating = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isAnimating)) { context in
+        TimelineView(.animation(
+            minimumInterval: 1.0 / 30.0,
+            paused: !isAnimating || !appController.isVisualWorkAllowed
+        )) { context in
             let elapsed = context.date.timeIntervalSince(animationStart)
             let duration = Self.duration(for: abs(animationTarget - fromValue))
             let progress = min(max(elapsed / duration, 0), 1)
@@ -89,7 +94,8 @@ struct CountUpNumberText: View {
             Text(String(format: "%.1f", displayed))
                 .monospacedDigit()
         }
-        .task(id: value) {
+        .task(id: "\(value)|\(isRevealed)") {
+            guard isRevealed else { return }
             if !hasStartedOnce, initialDelay > 0 {
                 try? await Task.sleep(for: .seconds(initialDelay))
                 guard !Task.isCancelled else { return }

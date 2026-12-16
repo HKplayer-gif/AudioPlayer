@@ -18,14 +18,12 @@ struct LibraryScanner {
         return await makeTrack(from: fileURL)
     }
 
-    static func scan(folderURL: URL) async -> [Track] {
-        guard let contents = try? FileManager.default.contentsOfDirectory(
+    static func scan(folderURL: URL) async throws -> [Track] {
+        let contents = try FileManager.default.contentsOfDirectory(
             at: folderURL,
             includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
+        )
 
         var tracks: [Track] = []
 

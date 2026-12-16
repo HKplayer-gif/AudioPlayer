@@ -2,10 +2,24 @@ import AVFAudio
 import Foundation
 import SoundTouchBridge
 
-enum SoundTouchStreamError: Error {
+enum SoundTouchStreamError: LocalizedError {
     case unsupportedFormat
     case processorCreationFailed
     case invalidOutputFormat
+    case processingFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedFormat:
+            return "The audio format is not supported by SoundTouch processing."
+        case .processorCreationFailed:
+            return "SoundTouch could not create its audio processor."
+        case .invalidOutputFormat:
+            return "SoundTouch could not create a valid output audio buffer."
+        case .processingFailed:
+            return "SoundTouch failed while processing the audio stream."
+        }
+    }
 }
 
 public final class SoundTouchStreamSession: @unchecked Sendable {
@@ -102,12 +116,12 @@ public final class SoundTouchStreamSession: @unchecked Sendable {
     }
 
     public func requestBuffer(
-        completion: @escaping @Sendable (AVAudioPCMBuffer?, Bool) -> Void
+        completion: @escaping @Sendable (AVAudioPCMBuffer?, Bool, Error?) -> Void
     ) {
         queue.async { [weak self] in
             guard let self else {
                 DispatchQueue.main.async {
-                    completion(nil, true)
+                    completion(nil, true, CancellationError())
                 }
                 return
             }
@@ -115,11 +129,11 @@ public final class SoundTouchStreamSession: @unchecked Sendable {
             do {
                 let result = try self.makeNextBuffer()
                 DispatchQueue.main.async {
-                    completion(result.buffer, result.isEnd)
+                    completion(result.buffer, result.isEnd, nil)
                 }
             } catch {
                 DispatchQueue.main.async {
-                    completion(nil, true)
+                    completion(nil, false, error)
                 }
             }
         }
@@ -201,11 +215,12 @@ public final class SoundTouchStreamSession: @unchecked Sendable {
                 }
             }
         } else if buffer.format.isInterleaved,
-                  let audioBuffer = buffer.audioBufferList.pointee.mBuffers.mData {
-            let samples = audioBuffer.assumingMemoryBound(to: Float.self)
+            let audioBuffer = buffer.audioBufferList.pointee.mBuffers.mData
+        {
+            let source = audioBuffer.assumingMemoryBound(to: Float.self)
             interleaved.withUnsafeMutableBufferPointer { destination in
                 destination.baseAddress?.update(
-                    from: samples,
+                    from: source,
                     count: frameCount * channels
                 )
             }
@@ -226,10 +241,11 @@ public final class SoundTouchStreamSession: @unchecked Sendable {
         let outputFormat = file.processingFormat
 
         guard outputFormat.commonFormat == .pcmFormatFloat32,
-              let output = AVAudioPCMBuffer(
-                  pcmFormat: outputFormat,
-                  frameCapacity: AVAudioFrameCount(frameCount)
-              ) else {
+            let output = AVAudioPCMBuffer(
+                pcmFormat: outputFormat,
+                frameCapacity: AVAudioFrameCount(frameCount)
+            )
+        else {
             throw SoundTouchStreamError.invalidOutputFormat
         }
 
@@ -247,11 +263,12 @@ public final class SoundTouchStreamSession: @unchecked Sendable {
         }
 
         guard received > 0 else {
-            return BufferResult(buffer: nil, isEnd: didReachEnd)
+            throw SoundTouchStreamError.processingFailed
         }
 
         if output.format.isInterleaved,
-           let audioBuffer = output.mutableAudioBufferList.pointee.mBuffers.mData {
+            let audioBuffer = output.mutableAudioBufferList.pointee.mBuffers.mData
+        {
             let samples = audioBuffer.assumingMemoryBound(to: Float.self)
             interleaved.withUnsafeBufferPointer { source in
                 samples.update(
@@ -273,4 +290,5 @@ public final class SoundTouchStreamSession: @unchecked Sendable {
         output.frameLength = AVAudioFrameCount(received)
         return BufferResult(buffer: output, isEnd: false)
     }
+
 }

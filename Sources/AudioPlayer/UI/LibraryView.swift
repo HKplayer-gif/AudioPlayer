@@ -4,173 +4,192 @@ import AppKit
 struct LibraryView: View {
 
     @Environment(AppController.self) private var appController
+    @Environment(\.visualStyleContext) private var visualStyle
+    private let dialogManager: DialogManager
+    @State private var presentation: LibraryPresentationState
 
-    @State private var selectedSource: LibrarySource
-    @State private var showingFolderPicker = false
-    @State private var showingFolderNotFound = false
 
-    @State private var selectedTrackID: URL?
-    @State private var activatedTrackID: URL?
-    @State private var quickSearchTargetID: URL?
-    @State private var quickSearchController: QuickSearchController
 
-    @State private var selectedHistoryID: URL?
-    @State private var activatedHistoryID: URL?
 
-    @State private var libraryTransitionID = UUID()
-    @State private var historyTransitionID = UUID()
-    @State private var browserTransitionID = UUID()
-    @State private var recentFoldersTransitionID = UUID()
-    @State private var isRefreshingHistory = false
-    @State private var isRefreshingLibrary = false
 
-    @State private var specificFileErrorMessage: String?
-
-    enum LibrarySource: Hashable {
-        case history
-        case selectedFolder
-        case browser
-    }
 
     @MainActor
-    init(appController: AppController) {
-        _quickSearchController = State(
-            initialValue: QuickSearchController()
-        )
-
+    init(appController: AppController, dialogManager: DialogManager) {
+        self.dialogManager = dialogManager
+        let selectedSource: LibrarySource
         switch appController.persistence.appState.librarySource {
         case "selectedFolder":
-            _selectedSource = State(initialValue: .selectedFolder)
+            selectedSource = .selectedFolder
         case "browser":
-            _selectedSource = State(initialValue: .browser)
+            selectedSource = .browser
         case "history":
-            _selectedSource = State(initialValue: .history)
+            selectedSource = .history
         default:
-            _selectedSource = State(initialValue: .history)
+            selectedSource = .history
         }
+        _presentation = State(
+            initialValue: LibraryPresentationState(selectedSource: selectedSource)
+        )
+    }
+
+    private var availabilityPresenter: LibraryAvailabilityPresenter {
+        LibraryAvailabilityPresenter(
+            appController: appController,
+            dialogManager: dialogManager,
+            presentation: presentation,
+            visualStyle: visualStyle
+        )
+    }
+
+    private var fileActions: LibraryFileActionsCoordinator {
+        LibraryFileActionsCoordinator(
+            appController: appController,
+            presentation: presentation,
+            dialogManager: dialogManager,
+            visualStyle: visualStyle
+        )
+    }
+
+    private var historyActions: LibraryHistoryActionsCoordinator {
+        LibraryHistoryActionsCoordinator(
+            appController: appController,
+            presentation: presentation,
+            dialogManager: dialogManager,
+            visualStyle: visualStyle
+        )
+    }
+
+    private var trackContextMenus: LibraryTrackContextMenuFactory {
+        LibraryTrackContextMenuFactory(appController: appController)
     }
 
     var body: some View {
+        configuredLayout
+    }
 
+    private var configuredLayout: some View {
+        mainLayout
+            .navigationTitle("Library")
+            .tint(visualStyle.usesEnhancedAppearance ? Color.white : nil)
+            .onAppear {
+                availabilityPresenter.presentPendingFolderStatus()
+                availabilityPresenter.presentPendingBrowserStatus()
+                if appController.settings.quickSearchEnabled {
+                    presentation.quickSearchController.start()
+                }
+            }
+            .onDisappear {
+                presentation.quickSearchController.stop()
+                presentation.quickSearchTargetID = nil
+            }
+            .onChange(of: presentation.selectedSource) { _, newSource in
+                presentation.quickSearchController.clear()
+                presentation.quickSearchTargetID = nil
+                persistLibrarySource(newSource)
+            }
+            .onChange(of: presentation.quickSearchController.buffer) { _, newBuffer in
+                LibraryQuickSearchCoordinator.perform(
+                    query: newBuffer,
+                    source: presentation.selectedSource,
+                    appController: appController,
+                    presentation: presentation
+                )
+            }
+            .onChange(of: appController.selectedFolder.folderWasNotFound) { _, isMissing in
+                if isMissing { availabilityPresenter.presentMissingSelectedFolderDialog() }
+            }
+            .onChange(of: appController.selectedFolder.folderTemporarilyUnavailable) { _, isUnavailable in
+                if isUnavailable { availabilityPresenter.presentTemporaryFolderUnavailableDialog() }
+            }
+            .onChange(of: appController.browser.availability) { _, availability in
+                availabilityPresenter.handleBrowserAvailability(availability)
+            }
+            .onChange(of: appController.browser.fileURL) { _, fileURL in
+                if fileURL != nil {
+                    availabilityPresenter.handleBrowserAvailability(appController.browser.availability)
+                }
+            }
+            .alert(
+                "Unable to Select File",
+                isPresented: Binding(
+                    get: { presentation.specificFileErrorMessage != nil },
+                    set: { isPresented in
+                        if !isPresented { presentation.specificFileErrorMessage = nil }
+                    }
+                )
+            ) {
+                Button("OK") { presentation.specificFileErrorMessage = nil }
+            } message: {
+                GlowText(presentation.specificFileErrorMessage ?? "The selected file could not be loaded.")
+            }
+    }
+
+    private var mainLayout: some View {
         VStack(spacing: 0) {
+            sourcePicker
+            Divider()
+            sectionContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
 
+    @ViewBuilder
+    private var sourcePicker: some View {
+        if visualStyle.usesEnhancedAppearance {
             JellyRadioBar(
                 options: [
                     JellyRadioOption(value: LibrarySource.history, title: "History"),
                     JellyRadioOption(value: LibrarySource.selectedFolder, title: "Selected Folder"),
                     JellyRadioOption(value: LibrarySource.browser, title: "Specific File")
                 ],
-                selection: selectedSource,
-                isEnabled: appController.settings.enableLiquidGlass
+                selection: presentation.selectedSource,
+                isEnabled: visualStyle.effects.liquidGlassEnabled
             ) { source in
-                selectedSource = source
+                presentation.selectedSource = source
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
-
-            Divider()
-
-            Group {
-
-                switch selectedSource {
-
-                case .history:
-                    historyContent
-
-                case .selectedFolder:
-                    selectedFolderContent
-
-                case .browser:
-                    browserContent
-                }
+        } else {
+            NativeSectionSelector(
+                options: [
+                    NativeSectionOption(value: LibrarySource.history, title: "History"),
+                    NativeSectionOption(value: LibrarySource.selectedFolder, title: "Selected Folder"),
+                    NativeSectionOption(value: LibrarySource.browser, title: "Specific File")
+                ],
+                selection: presentation.selectedSource
+            ) { source in
+                presentation.selectedSource = source
             }
-            .frame(
-                maxWidth: .infinity,
-                maxHeight: .infinity
+        }
+    }
+
+    @ViewBuilder
+    private var sectionContent: some View {
+        switch presentation.selectedSource {
+        case .history:
+            HistorySectionView(
+                presentation: presentation,
+                onRefresh: historyActions.refreshHistory,
+                onPlay: historyActions.playHistoryRecord,
+                onRemoveFromHistory: historyActions.removeHistoryRecord,
+                contextMenuBuilder: trackContextMenus.trackContextMenu
+            )
+        case .selectedFolder:
+            SelectedFolderSectionView(
+                presentation: presentation,
+                onChooseFolder: fileActions.chooseFolder,
+                onSelectRecentFolder: fileActions.selectRecentFolder,
+                onRefresh: fileActions.refreshLibrary,
+                makeContextMenu: trackContextMenus.trackContextMenu
+            )
+        case .browser:
+            SpecificFileSectionView(
+                presentation: presentation,
+                onChooseFile: fileActions.chooseFile,
+                makeContextMenu: trackContextMenus.trackContextMenu
             )
         }
-        .navigationTitle("Library")
-        .tint(appController.isEnhancedAnimationEnabled ? Color.white : nil)
-        .alert(
-            "Folder Not Found",
-            isPresented: $showingFolderNotFound
-        ) {
-            Button("OK") {
-                appController
-                    .selectedFolder
-                    .clearFolderNotFoundState()
-            }
-        } message: {
-            GlowText("The selected folder could not be found.")
-        }
-                .alert(
-            "Unable to Play",
-            isPresented: Binding(
-                get: {
-                    appController.playbackErrorMessage != nil
-                },
-                set: { isPresented in
-                    if !isPresented {
-                        appController.dismissPlaybackError()
-                    }
-                }
-            )
-        ) {
-            Button("OK") {
-                appController.dismissPlaybackError()
-            }
-        } message: {
-            GlowText(
-                appController.playbackErrorMessage
-                ?? "The selected audio file could not be played."
-            )
-        }
-        .onAppear {
-            if appController.selectedFolder.folderWasNotFound {
-                showingFolderNotFound = true
-            }
-
-            if appController.settings.quickSearchEnabled {
-                quickSearchController.start()
-            }
-        }
-        .onDisappear {
-            quickSearchController.stop()
-            quickSearchTargetID = nil
-        }
-        .onChange(of: selectedSource) { _, newSource in
-            quickSearchController.clear()
-            quickSearchTargetID = nil
-            persistLibrarySource(newSource)
-        }
-        .onChange(of: quickSearchController.buffer) { _, newBuffer in
-            performQuickSearch(newBuffer)
-        }
-    
-
-        .alert(
-            "Unable to Select File",
-            isPresented: Binding(
-                get: {
-                    specificFileErrorMessage != nil
-                },
-                set: { isPresented in
-                    if !isPresented {
-                        specificFileErrorMessage = nil
-                    }
-                }
-            )
-        ) {
-            Button("OK") {
-                specificFileErrorMessage = nil
-            }
-        } message: {
-            GlowText(
-                specificFileErrorMessage
-                ?? "The selected file could not be loaded."
-            )
-        }
-}
+    }
 
     private func persistLibrarySource(
         _ source: LibrarySource
@@ -195,639 +214,9 @@ struct LibraryView: View {
 
     // MARK: - History
 
-    @ViewBuilder
-    private var historyContent: some View {
-
-        VStack(spacing: 0) {
-
-            HStack {
-
-                GlowText("History")
-                    .font(.headline)
-
-                Spacer()
-
-                quickSearchIndicator
-
-                SortControl(
-                    sortOrder: appController.history.sortOrder,
-                    options: [
-                        SortOption(
-                            id: History.SortOrder.nameAscending,
-                            title: "Name A → Z"
-                        ),
-                        SortOption(
-                            id: History.SortOrder.nameDescending,
-                            title: "Name Z → A"
-                        ),
-                        SortOption(
-                            id: History.SortOrder.lastPlayedAscending,
-                            title: "Last Played: Oldest → Newest"
-                        ),
-                        SortOption(
-                            id: History.SortOrder.lastPlayedDescending,
-                            title: "Last Played: Newest → Oldest"
-                        )
-                    ],
-                    onSelect: { order in
-                        appController.setHistorySortOrder(order)
-                        historyTransitionID = UUID()
-                    }
-                )
-
-                Button {
-
-                    refreshHistory()
-
-                } label: {
-
-                    Label(
-                        "Refresh",
-                        systemImage: "arrow.clockwise"
-                    )
-                }
-                .modifier(EnhancedToolbarButtonChrome())
-            }
-            .padding()
-
-            Divider()
-
-            if isRefreshingHistory {
-
-                Color.clear
-
-            } else if appController.history.sortedRecords.isEmpty {
-
-                ContentUnavailableView {
-                    Label("No History", systemImage: "clock")
-                } description: {
-                    GlowText("Played tracks will appear here.")
-                }
-
-            } else {
-
-                LibraryList(
-                    items: appController.history.sortedRecords,
-                    transitionID: historyTransitionID,
-                    title: { record in
-                        record.url.deletingPathExtension().lastPathComponent
-                    },
-                    isSelected: { record in
-                        selectedHistoryID == record.id
-                    },
-                    isActivated: { record in
-                        activatedHistoryID == record.id
-                    },
-                    onSelect: { record in
-                        selectedHistoryID = record.id
-                    },
-                    onActivate: { record in
-                        selectedHistoryID = record.id
-                        activatedHistoryID = record.id
-                        appController.playHistory(record.url)
-                    },
-                    contextMenu: { record in
-                        trackContextMenu(
-                            url: record.url,
-                            playAction: {
-                                selectedHistoryID = record.id
-                                appController.playHistory(record.url)
-                            },
-                            removeFromHistoryAction: {
-                                appController.history.remove(record.url)
-                                selectedHistoryID = nil
-                                activatedHistoryID = nil
-                                historyTransitionID = UUID()
-                            }
-                        )
-                    },
-                    scrollTargetID: quickSearchTargetID
-                )
-            }
-        }
-        .frame(
-            maxWidth: .infinity,
-            maxHeight: .infinity,
-            alignment: .topLeading
-        )
-    }
-
-
-
     // MARK: - Selected Folder
-
-    @ViewBuilder
-    private var selectedFolderContent: some View {
-
-        VStack(spacing: 0) {
-
-            HStack {
-
-                GlowText(appController.selectedFolder.folderName)
-                    .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(
-                    minWidth: 0,
-                    maxWidth: .infinity,
-                    alignment: .leading
-                )
-
-                Spacer()
-
-                quickSearchIndicator
-
-                Button {
-                    chooseFolder()
-                } label: {
-                    Label(
-                        appController.selectedFolder.hasFolder
-                            ? "Change Folder"
-                            : "Choose Folder",
-                        systemImage: "folder"
-                    )
-                }
-                .modifier(EnhancedToolbarButtonChrome())
-
-                RecentFoldersControl(
-                    entries: appController.selectedFolder.history.entries,
-                    selectedURL: appController.selectedFolder.folderURL,
-                    onSelect: { url in
-                        selectRecentFolder(url)
-                    },
-                    onChooseFolder: {
-                        chooseFolder()
-                    },
-                    onPin: { url in
-                        appController.selectedFolder.history.pin(url)
-                        recentFoldersTransitionID = UUID()
-                    },
-                    onUnpin: { url in
-                        appController.selectedFolder.history.unpin(url)
-                        recentFoldersTransitionID = UUID()
-                    },
-                    onDelete: { url in
-                        if appController.selectedFolder.folderURL ==
-                            url.standardizedFileURL {
-                            appController.selectedFolder.clearSelection()
-                            selectedTrackID = nil
-                            activatedTrackID = nil
-                        }
-
-                        appController.selectedFolder.history.delete(url)
-                        recentFoldersTransitionID = UUID()
-                    }
-                )
-                .id(recentFoldersTransitionID)
-
-                SortControl(
-                    sortOrder: appController.library.sortOrder,
-                    options: [
-                        SortOption(
-                            id: Library.SortOrder.nameAscending,
-                            title: "Name A → Z"
-                        ),
-                        SortOption(
-                            id: Library.SortOrder.nameDescending,
-                            title: "Name Z → A"
-                        )
-                    ],
-                    onSelect: { order in
-                        appController.setLibrarySortOrder(order)
-                        libraryTransitionID = UUID()
-                    }
-                )
-
-                Button {
-                    refreshLibrary()
-                } label: {
-                    Label(
-                        "Refresh",
-                        systemImage: "arrow.clockwise"
-                    )
-                }
-                .modifier(EnhancedToolbarButtonChrome())
-            }
-            .padding()
-            .foregroundStyle(appController.isEnhancedAnimationEnabled ? Color.white : Color.primary)
-            .tint(appController.isEnhancedAnimationEnabled ? Color.white : nil)
-
-            Divider()
-
-            if appController.selectedFolder.hasFolder {
-
-                if isRefreshingLibrary {
-
-                    Color.clear
-
-                } else if appController.library.sortedTracks.isEmpty {
-
-                    ContentUnavailableView {
-                        Label("No Audio Files", systemImage: "music.note")
-                    } description: {
-                        GlowText("No supported audio files were found in this folder.")
-                    }
-
-                } else {
-
-                    LibraryList(
-                        items: appController.library.sortedTracks,
-                        transitionID: libraryTransitionID,
-                        title: { track in
-                            track.title
-                        },
-                        isSelected: { track in
-                            selectedTrackID == track.id
-                        },
-                        isActivated: { track in
-                            activatedTrackID == track.id
-                        },
-                        onSelect: { track in
-                            selectedTrackID = track.id
-                        },
-                        onActivate: { track in
-                            selectedTrackID = track.id
-                            activatedTrackID = track.id
-                            appController.play(track)
-                        }
-                        ,
-                        contextMenu: { track in
-                            trackContextMenu(
-                                url: track.filePath,
-                                playAction: {
-                                    selectedTrackID = track.id
-                                    appController.play(track)
-                                }
-                            )
-                        },
-                        scrollTargetID: quickSearchTargetID
-                    )
-
-                }
-
-            } else {
-
-                ContentUnavailableView {
-                    Label("No Folder Selected", systemImage: "folder")
-                } description: {
-                    GlowText("Choose a folder to browse your music.")
-                }
-            }
-        }
-        .frame(
-            maxWidth: .infinity,
-            maxHeight: .infinity,
-            alignment: .topLeading
-        )
-    }
 
     // MARK: - Browser
 
-    @ViewBuilder
-    private var browserContent: some View {
 
-        VStack(spacing: 0) {
-
-            HStack {
-
-                GlowText("Specific File")
-                    .font(.headline)
-
-                Spacer()
-
-                quickSearchIndicator
-
-                if appController.browser.track != nil {
-                    Button("Clear", role: .destructive) {
-                        appController.browser.clear()
-                        selectedTrackID = nil
-                        activatedTrackID = nil
-                        browserTransitionID = UUID()
-                    }
-                }
-
-                Button {
-                    chooseFile()
-                } label: {
-                    Label(
-                        "Browse",
-                        systemImage: "doc"
-                    )
-                }
-            }
-            .padding()
-
-            Divider()
-
-            if let track = appController.browser.track {
-
-                LibraryList(
-                    items: [track],
-                    transitionID: browserTransitionID,
-                    title: { track in
-                        track.title
-                    },
-                    isSelected: { track in
-                        selectedTrackID == track.id
-                    },
-                    isActivated: { track in
-                        activatedTrackID == track.id
-                    },
-                    onSelect: { track in
-                        selectedTrackID = track.id
-                    },
-                    onActivate: { track in
-                        selectedTrackID = track.id
-                        activatedTrackID = track.id
-
-                        appController.play(track.filePath)
-                    }
-                    ,
-                    contextMenu: { track in
-                        trackContextMenu(
-                            url: track.filePath,
-                            playAction: {
-                                selectedTrackID = track.id
-                                appController.play(track.filePath)
-                            }
-                        )
-                    },
-                    scrollTargetID: quickSearchTargetID
-                )
-
-            } else {
-
-                ContentUnavailableView {
-                    Label("No File Selected", systemImage: "doc")
-                } description: {
-                    GlowText("Choose an audio file to play it here.")
-                }
-            }
-        }
-        .frame(
-            maxWidth: .infinity,
-            maxHeight: .infinity,
-            alignment: .topLeading
-        )
-    }
-
-    @ViewBuilder
-    private var quickSearchIndicator: some View {
-        if !quickSearchController.buffer.isEmpty {
-            GlowText("Search Active")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
-        }
-    }
-
-    private func performQuickSearch(_ query: String) {
-        quickSearchTargetID = nil
-
-        guard !query.isEmpty else {
-            selectedTrackID = nil
-            selectedHistoryID = nil
-            return
-        }
-
-        switch selectedSource {
-        case .history:
-            let match = appController.history.sortedRecords.first { record in
-                quickSearchMatches(
-                    query: query,
-                    title: record.url.deletingPathExtension().lastPathComponent
-                )
-            }
-
-            selectedHistoryID = match?.id
-            selectedTrackID = nil
-            quickSearchTargetID = match?.id
-
-        case .selectedFolder:
-            let match = appController.library.sortedTracks.first { track in
-                quickSearchMatches(
-                    query: query,
-                    title: track.title
-                )
-            }
-
-            selectedTrackID = match?.id
-            selectedHistoryID = nil
-            quickSearchTargetID = match?.id
-
-        case .browser:
-            let match = appController.browser.track.flatMap { track in
-                quickSearchMatches(
-                    query: query,
-                    title: track.title
-                ) ? track : nil
-            }
-
-            selectedTrackID = match?.id
-            selectedHistoryID = nil
-            quickSearchTargetID = match?.id
-        }
-    }
-
-    private func quickSearchMatches(
-        query: String,
-        title: String
-    ) -> Bool {
-        if appController.settings.quickSearchCaseSensitive {
-            return title.hasPrefix(query)
-        }
-
-        return title.lowercased().hasPrefix(query.lowercased())
-    }
-
-    private func trackContextMenu(
-        url: URL,
-        playAction: @escaping () -> Void,
-        removeFromHistoryAction: (() -> Void)? = nil
-    ) -> AnyView {
-        AnyView(
-            Group {
-                Button("Play") {
-                    playAction()
-                }
-
-                Menu("Add to Playlist") {
-                    if appController.playlists.playlists.isEmpty {
-                        Button("No Playlists") {}
-                            .disabled(true)
-                    } else {
-                        ForEach(
-                            appController.playlists.playlists
-                        ) { playlist in
-                            Button(playlist.name) {
-                                Task { @MainActor in
-                                    _ = await appController.playlists.add(
-                                        [url],
-                                        to: playlist.id,
-                                        allowsDuplicates: appController.settings.allowDuplicatePlaylistItems
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Divider()
-
-                Button("Show in Finder") {
-                    FinderUtility.reveal(url)
-                }
-
-                if let removeFromHistoryAction {
-                    Divider()
-
-                    Button(
-                        "Remove from History",
-                        role: .destructive
-                    ) {
-                        removeFromHistoryAction()
-                    }
-                }
-            }
-        )
-    }
-
-    // MARK: - Browser File Picker
-
-    private func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.prompt = "Select"
-
-        guard panel.runModal() == .OK,
-              let url = panel.url else {
-            return
-        }
-
-        Task { @MainActor in
-            if await appController.browser.select(url) {
-                browserTransitionID = UUID()
-                selectedTrackID = nil
-                activatedTrackID = nil
-            } else {
-                specificFileErrorMessage =
-                    "The selected file could not be loaded as audio."
-            }
-        }
-    }
-
-    private func selectRecentFolder(_ url: URL) {
-
-        do {
-
-            try appController.selectedFolder.select(url)
-
-            if let folderURL =
-                appController.selectedFolder.folderURL {
-
-                appController.library.clear()
-                libraryTransitionID = UUID()
-
-                Task { @MainActor in
-                    await appController.library.refresh(
-                    from: folderURL
-                    )
-                }
-            }
-
-        } catch {
-
-            appController.selectedFolder.history.delete(url)
-
-            showingFolderNotFound = true
-        }
-    }
-
-    private func chooseFolder() {
-
-        let panel = NSOpenPanel()
-
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.prompt = "Choose"
-
-        guard panel.runModal() == .OK,
-              let url = panel.url else {
-            return
-        }
-
-        do {
-
-            try appController.selectedFolder.select(url)
-
-            guard let folderURL =
-                appController.selectedFolder.folderURL
-            else {
-                return
-            }
-
-            appController.library.clear()
-            libraryTransitionID = UUID()
-
-            Task { @MainActor in
-                await appController.library.refresh(
-                from: folderURL
-                )
-            }
-
-        } catch {
-            return
-        }
-    }
-
-    private func refreshHistory() {
-        quickSearchController.clear()
-        quickSearchTargetID = nil
-        isRefreshingHistory = true
-        historyTransitionID = UUID()
-
-        Task { @MainActor in
-
-            try? await Task.sleep(
-                nanoseconds: 120_000_000
-            )
-
-            guard !Task.isCancelled else {
-                return
-            }
-
-            appController.history.refresh()
-            isRefreshingHistory = false
-        }
-    }
-
-    private func refreshLibrary() {
-        quickSearchController.clear()
-        quickSearchTargetID = nil
-
-        guard
-            appController.selectedFolder.refresh(),
-            let folderURL =
-                appController.selectedFolder.folderURL
-        else {
-            showingFolderNotFound = true
-            return
-        }
-
-        isRefreshingLibrary = true
-
-        Task { @MainActor in
-            await appController.library.refresh(
-                from: folderURL
-            )
-
-            libraryTransitionID = UUID()
-            isRefreshingLibrary = false
-        }
-    }
 }

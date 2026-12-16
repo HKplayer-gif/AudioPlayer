@@ -26,7 +26,7 @@ final class History {
 
     var sortOrder: SortOrder = .nameAscending {
         didSet {
-            
+
         }
     }
     init(
@@ -102,39 +102,24 @@ final class History {
         save()
     }
 
-    func refresh() {
-
-        let validRecords = records.filter {
-            isValidFile($0.url)
+    /// Returns only confirmed-missing paths. It never mutates History;
+    /// the caller must ask before removing any returned record.
+    @discardableResult
+    func refresh() -> [URL] {
+        records.compactMap { record in
+            FileAvailability.check(record.url) == .confirmedMissing
+                ? record.url
+                : nil
         }
-
-        guard validRecords.count != records.count else {
-            return
-        }
-
-        records = validRecords
-        save()
     }
 
-    @discardableResult
-    func validate(_ url: URL) -> Bool {
-
+    /// Reports availability without silently deleting the history record.
+    func validate(_ url: URL) -> FileAvailability {
         let normalizedURL = url.standardizedFileURL
-
-        guard records.contains(
-            where: { $0.url == normalizedURL }
-        ) else {
-            return false
+        guard records.contains(where: { $0.url == normalizedURL }) else {
+            return .confirmedMissing
         }
-
-        guard isValidFile(normalizedURL) else {
-
-            remove(normalizedURL)
-
-            return false
-        }
-
-        return true
+        return FileAvailability.check(normalizedURL)
     }
 
     var sortedRecords: [HistoryRecord] {
@@ -220,22 +205,8 @@ final class History {
 
         } catch {
 
-            
+
         }
-    }
-
-    private func isValidFile(
-        _ url: URL
-    ) -> Bool {
-
-        var isDirectory: ObjCBool = false
-
-        let exists = FileManager.default.fileExists(
-            atPath: url.path,
-            isDirectory: &isDirectory
-        )
-
-        return exists && !isDirectory.boolValue
     }
 
     private func name(

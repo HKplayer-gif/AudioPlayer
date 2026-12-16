@@ -9,11 +9,11 @@ struct SettingsView: View {
     }
 
     @Environment(AppController.self) private var appController
+    @Environment(\.visualStyleContext) private var visualStyle
 
     @State private var selectedSection: SettingsSection
-    @State private var hoveredSection: SettingsSection?
-@State private var pendingSection: SettingsSection?
-@State private var showingUnsavedChangesAlert = false
+    @State private var pendingSection: SettingsSection?
+    @State private var showingUnsavedChangesAlert = false
 
     @MainActor
     init(appController: AppController) {
@@ -33,19 +33,32 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            JellyRadioBar(
-                options: [
-                    JellyRadioOption(value: SettingsSection.nowPlaying, title: "Now Playing"),
-                    JellyRadioOption(value: SettingsSection.library, title: "Library"),
-                    JellyRadioOption(value: SettingsSection.others, title: "Others")
-                ],
-                selection: selectedSection,
-                isEnabled: appController.settings.enableLiquidGlass
-            ) { section in
-                requestSectionChange(to: section)
+            if visualStyle.usesEnhancedAppearance {
+                JellyRadioBar(
+                    options: [
+                        JellyRadioOption(value: SettingsSection.nowPlaying, title: "Now Playing"),
+                        JellyRadioOption(value: SettingsSection.library, title: "Library"),
+                        JellyRadioOption(value: SettingsSection.others, title: "Others")
+                    ],
+                    selection: selectedSection,
+                    isEnabled: visualStyle.effects.liquidGlassEnabled
+                ) { section in
+                    requestSectionChange(to: section)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+            } else {
+                NativeSectionSelector(
+                    options: [
+                        NativeSectionOption(value: SettingsSection.nowPlaying, title: "Now Playing"),
+                        NativeSectionOption(value: SettingsSection.library, title: "Library"),
+                        NativeSectionOption(value: SettingsSection.others, title: "Others")
+                    ],
+                    selection: selectedSection
+                ) { section in
+                    requestSectionChange(to: section)
+                }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
 
             Divider()
 
@@ -112,40 +125,6 @@ struct SettingsView: View {
         .onDisappear {
             appController.setSettingsHasUnsavedChanges(false)
         }
-    }
-
-    private func sectionButton(
-        title: String,
-        section: SettingsSection
-    ) -> some View {
-        Button {
-            requestSectionChange(to: section)
-        } label: {
-            GlowText(title)
-                .frame(maxWidth: .infinity)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(
-                            Color.primary.opacity(
-                                selectedSection == section
-                                    ? 0.26
-                                    : hoveredSection == section
-                                        ? 0.14
-                                        : 0.07
-                            )
-                        )
-                )
-                .contentShape(
-                    RoundedRectangle(cornerRadius: 6)
-                )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hoveredSection = hovering ? section : nil
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 28)
     }
 
     private func requestSectionChange(

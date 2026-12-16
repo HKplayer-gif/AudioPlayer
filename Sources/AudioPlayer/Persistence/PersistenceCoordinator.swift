@@ -38,7 +38,7 @@ final class PersistenceCoordinator {
 
     func reportApp(_ appState: AppState) {
 
-        
+
         state.app = appState
         save()
     }
@@ -57,7 +57,7 @@ final class PersistenceCoordinator {
                 to: queueResumeFileName
             )
         } catch {
-            
+
         }
     }
 
@@ -65,7 +65,7 @@ final class PersistenceCoordinator {
         do {
             try stateStore.remove(queueResumeFileName)
         } catch {
-            
+
         }
     }
 
@@ -75,13 +75,15 @@ final class PersistenceCoordinator {
     }
 
     func save() {
+
         do {
             try stateStore.save(
                 state,
                 to: stateFileName
             )
         } catch {
-            
+
         }
+
     }
 }

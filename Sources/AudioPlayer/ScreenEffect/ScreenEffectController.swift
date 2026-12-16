@@ -261,17 +261,10 @@ final class ScreenEffectController {
             scheduledPulseTimes = []
             return
         }
-        let multiplier = min(max(settings.screenEffectBeatRateMultiplier, 0.125), 4.0)
-        let lastBeatPosition = Double(beats.count - 1)
-        let lastEventIndex = Int(floor(lastBeatPosition * multiplier + 1e-9))
-        scheduledPulseTimes = (0...lastEventIndex).compactMap { index in
-            let beatPosition = Double(index) / multiplier
-            let lower = Int(floor(beatPosition))
-            let fraction = beatPosition - Double(lower)
-            guard lower < beats.count else { return nil }
-            guard lower + 1 < beats.count else { return beats[lower] }
-            return beats[lower] + (beats[lower + 1] - beats[lower]) * fraction
-        }
+        scheduledPulseTimes = BeatPulseSchedule.make(
+            beatTimes: beats,
+            multiplier: settings.screenEffectBeatRateMultiplier
+        )
     }
 
     private func triggerPulse() {

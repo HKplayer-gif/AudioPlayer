@@ -4,12 +4,14 @@ import SwiftUI
 /// Uses the native Slider unchanged while enhanced animation is disabled.
 /// When enabled, it renders the Wake Slider interaction natively in SwiftUI.
 struct WakeSlider: View {
-    @Environment(AppController.self) private var appController
+    @Environment(\.visualStyleContext) private var visualStyle
 
     @Binding private var value: Double
     private let range: ClosedRange<Double>
     private let step: Double?
+    private let fineStep: Double?
     private let visualUnit: Double?
+    private let showsStepMarkers: Bool
     private let accessibilityLabel: String
     private let onEditingChanged: (Bool) -> Void
 
@@ -17,30 +19,35 @@ struct WakeSlider: View {
         value: Binding<Double>,
         in range: ClosedRange<Double>,
         step: Double? = nil,
+        fineStep: Double? = nil,
         visualUnit: Double? = nil,
+        showsStepMarkers: Bool = true,
         accessibilityLabel: String = "Value",
         onEditingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         _value = value
         self.range = range
         self.step = step
+        self.fineStep = fineStep
         self.visualUnit = visualUnit
+        self.showsStepMarkers = showsStepMarkers
         self.accessibilityLabel = accessibilityLabel
         self.onEditingChanged = onEditingChanged
     }
 
     @ViewBuilder
     var body: some View {
-        if appController.isEnhancedAnimationEnabled {
+        if visualStyle.usesEnhancedAppearance {
             WakeSliderBars(
                 value: $value,
                 range: range,
                 step: step,
+                fineStep: fineStep,
                 visualUnit: visualUnit,
                 accessibilityLabel: accessibilityLabel,
                 onEditingChanged: onEditingChanged
             )
-        } else if let step {
+        } else if let step, showsStepMarkers {
             Slider(
                 value: $value,
                 in: range,
@@ -48,8 +55,16 @@ struct WakeSlider: View {
                 onEditingChanged: onEditingChanged
             )
             .accessibilityLabel(accessibilityLabel)
-            .focusEffectDisabled()
-            .tint(.white)
+        } else if let step {
+            Slider(
+                value: Binding(
+                    get: { value },
+                    set: { value = snapped($0, step: step) }
+                ),
+                in: range,
+                onEditingChanged: onEditingChanged
+            )
+            .accessibilityLabel(accessibilityLabel)
         } else {
             Slider(
                 value: $value,
@@ -57,9 +72,15 @@ struct WakeSlider: View {
                 onEditingChanged: onEditingChanged
             )
             .accessibilityLabel(accessibilityLabel)
-            .focusEffectDisabled()
-            .tint(.white)
         }
+    }
+
+    private func snapped(_ candidate: Double, step: Double) -> Double {
+        let bounded = min(max(candidate, range.lowerBound), range.upperBound)
+        guard step > 0 else { return bounded }
+        let stepped = ((bounded - range.lowerBound) / step).rounded() * step
+            + range.lowerBound
+        return min(max(stepped, range.lowerBound), range.upperBound)
     }
 }
 
@@ -69,6 +90,7 @@ private struct WakeSliderBars: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let step: Double?
+    let fineStep: Double?
     let visualUnit: Double?
     let accessibilityLabel: String
     let onEditingChanged: (Bool) -> Void
@@ -196,7 +218,8 @@ private struct WakeSliderBars: View {
 
         let x = min(max(drag.location.x, 0), width)
         let now = drag.time.timeIntervalSinceReferenceDate
-        let shiftHeld = NSEvent.modifierFlags.contains(.shift)
+        let shiftHeld = NSApp.currentEvent?.modifierFlags.contains(.shift)
+            ?? NSEvent.modifierFlags.contains(.shift)
 
         if dragAnchorX == nil {
             dragAnchorX = x
@@ -239,7 +262,7 @@ private struct WakeSliderBars: View {
             rawValue = range.lowerBound + fraction * span
         }
         dragRawValue = rawValue
-        value = snapped(rawValue)
+        value = snapped(rawValue, step: shiftHeld ? (fineStep ?? step) : step)
     }
 
     private func finishDrag() {
@@ -260,144 +283,14 @@ private struct WakeSliderBars: View {
 
     private func adjust(by amount: Double) {
         guard isEnabled else { return }
-        value = snapped(value + amount)
+        value = snapped(value + amount, step: step)
     }
 
-    private func snapped(_ candidate: Double) -> Double {
+    private func snapped(_ candidate: Double, step: Double?) -> Double {
         let bounded = min(max(candidate, range.lowerBound), range.upperBound)
         guard let step, step > 0 else { return bounded }
         let stepped = ((bounded - range.lowerBound) / step).rounded() * step
             + range.lowerBound
         return min(max(stepped, range.lowerBound), range.upperBound)
     }
-}
-
-
-/// Adds Shift-drag fine adjustment to a native macOS Slider without changing
-/// its appearance or intercepting ordinary mouse interaction.
-struct ShiftSliderFineAdjustment: NSViewRepresentable {
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let step: Double?
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(value: $value, range: range, step: step)
-    }
-
-    func makeNSView(context: Context) -> ShiftSliderCaptureView {
-        let view = ShiftSliderCaptureView()
-        context.coordinator.captureView = view
-        context.coordinator.installMonitorIfNeeded()
-        return view
-    }
-
-    func updateNSView(_ view: ShiftSliderCaptureView, context: Context) {
-        context.coordinator.value = $value
-        context.coordinator.range = range
-        context.coordinator.step = step
-        context.coordinator.captureView = view
-    }
-
-    static func dismantleNSView(_ view: ShiftSliderCaptureView, coordinator: Coordinator) {
-        coordinator.removeMonitor()
-    }
-
-    @MainActor
-    final class Coordinator {
-        var value: Binding<Double>
-        var range: ClosedRange<Double>
-        var step: Double?
-        weak var captureView: ShiftSliderCaptureView?
-        private var monitor: Any?
-        private var isTrackingFineDrag = false
-        private var previousX: CGFloat?
-        private var fineRawValue: Double?
-
-        init(value: Binding<Double>, range: ClosedRange<Double>, step: Double?) {
-            self.value = value
-            self.range = range
-            self.step = step
-        }
-
-        func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-            ) { [weak self] event in
-                let shouldSuppress = MainActor.assumeIsolated {
-                    self?.handle(event) ?? false
-                }
-                return shouldSuppress ? nil : event
-            }
-        }
-
-        private func handle(_ event: NSEvent) -> Bool {
-            guard let view = captureView,
-                  let window = view.window,
-                  event.window === window else { return false }
-            let point = view.convert(event.locationInWindow, from: nil)
-
-            if event.type == .leftMouseDown,
-               view.bounds.contains(point),
-               event.modifierFlags.contains(.shift) {
-                isTrackingFineDrag = true
-                previousX = point.x
-                fineRawValue = value.wrappedValue
-                return true
-            }
-
-            if event.type == .leftMouseDragged {
-                if !isTrackingFineDrag,
-                   view.bounds.contains(point),
-                   event.modifierFlags.contains(.shift) {
-                    isTrackingFineDrag = true
-                    previousX = point.x
-                    fineRawValue = value.wrappedValue
-                    return true
-                }
-                if isTrackingFineDrag {
-                    if let previousX, view.bounds.width > 0 {
-                        let delta = point.x - previousX
-                        let fineDelta = Double(delta / view.bounds.width)
-                            * (range.upperBound - range.lowerBound) * 0.1
-                        let rawValue = min(
-                            max((fineRawValue ?? value.wrappedValue) + fineDelta, range.lowerBound),
-                            range.upperBound
-                        )
-                        fineRawValue = rawValue
-                        if let step, step > 0 {
-                            let snapped = range.lowerBound
-                                + ((rawValue - range.lowerBound) / step).rounded() * step
-                            value.wrappedValue = min(max(snapped, range.lowerBound), range.upperBound)
-                        } else {
-                            value.wrappedValue = rawValue
-                        }
-                    }
-                    previousX = point.x
-                    return true
-                }
-            }
-
-            if event.type == .leftMouseUp, isTrackingFineDrag {
-                isTrackingFineDrag = false
-                previousX = nil
-                fineRawValue = nil
-                return true
-            }
-            return false
-        }
-
-        func removeMonitor() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-            isTrackingFineDrag = false
-            previousX = nil
-            fineRawValue = nil
-        }
-    }
-}
-
-@MainActor
-final class ShiftSliderCaptureView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

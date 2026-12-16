@@ -17,6 +17,46 @@ final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         appController.handleApplicationWillResignActive()
     }
 
+    func applicationDidHide(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        updateMainWindowVisibility()
+    }
+
+    private func updateMainWindowVisibility() {
+        guard let window = mainWindow else {
+            appController.handleMainWindowVisibilityChanged(false)
+            return
+        }
+        let isVisible = !NSApp.isHidden
+            && window.isVisible
+            && !window.isMiniaturized
+            && window.occlusionState.contains(.visible)
+        appController.handleMainWindowVisibilityChanged(isVisible)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let rootView = MainView(appController: appController)
             .environment(appController)
@@ -48,12 +88,16 @@ final class AudioPlayerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         window.delegate = self
         mainWindow = window
         window.makeKeyAndOrderFront(nil)
+        updateMainWindowVisibility()
         NSApp.activate(ignoringOtherApps: true)
         // Allow AppKit to finish presenting the ordinary window before asking
         // it to apply its standard (visible-screen) frame.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak window] in
-            guard let window, !window.isZoomed else { return }
-            window.zoom(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self, weak window] in
+            guard let self, let window else { return }
+            if !window.isZoomed {
+                window.zoom(nil)
+            }
+            self.updateMainWindowVisibility()
         }
 
         AudioPlayerAppDelegate.externalFileOpenHandler = { [weak self] urls in

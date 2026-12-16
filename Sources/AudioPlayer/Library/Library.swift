@@ -11,6 +11,7 @@ final class Library {
     }
 
     private(set) var tracks: [Track] = []
+    private var refreshGeneration: UInt64 = 0
 
     var sortOrder: SortOrder = .nameAscending
 
@@ -39,12 +40,27 @@ final class Library {
 
 
     func clear() {
+        refreshGeneration &+= 1
         tracks.removeAll()
     }
 
-    func refresh(from folderURL: URL) async {
-        tracks = await LibraryScanner.scan(folderURL: folderURL)
-        applySorting()
+    @discardableResult
+    func refresh(from folderURL: URL) async -> Bool {
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
+
+        do {
+            let scannedTracks = try await LibraryScanner.scan(folderURL: folderURL)
+            guard generation == refreshGeneration else {
+                return false
+            }
+            tracks = scannedTracks
+            applySorting()
+            return true
+        } catch {
+            // A failed enumeration is not an empty library. Keep the last valid result.
+            return false
+        }
     }
 
     private func applySorting() {

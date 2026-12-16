@@ -3,7 +3,7 @@ import SwiftUI
 /// A restrained, hover-triggered native SwiftUI adaptation of React Bits Shiny Text.
 /// The sheen runs once per hover instead of continuously animating every visible row.
 struct ShinyTextLabel: View {
-    @Environment(AppController.self) private var appController
+    @Environment(\.visualStyleContext) private var visualStyle
     @Environment(\.colorScheme) private var colorScheme
 
     let text: String
@@ -12,7 +12,7 @@ struct ShinyTextLabel: View {
     @State private var sweepProgress: CGFloat = -0.55
 
     private var shouldSweep: Bool {
-        isHovered && appController.isEnhancedAnimationEnabled
+        isHovered && visualStyle.usesEnhancedAppearance && visualStyle.motion.allowsDecorativeMotion
     }
 
     private var sheenColor: Color {
@@ -24,7 +24,7 @@ struct ShinyTextLabel: View {
             .lineLimit(1)
             .overlay {
                 GeometryReader { geometry in
-                    if appController.isEnhancedAnimationEnabled {
+                    if visualStyle.usesEnhancedAppearance {
                         LinearGradient(
                             colors: [
                                 sheenColor.opacity(0),

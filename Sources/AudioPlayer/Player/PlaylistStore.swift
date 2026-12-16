@@ -161,11 +161,7 @@ final class PlaylistStore {
         to playlistID: UUID,
         allowsDuplicates: Bool
     ) async -> PlaylistAddResult {
-        guard let index =
-                playlists.firstIndex(where: {
-                    $0.id == playlistID
-                })
-        else {
+        guard playlists.contains(where: { $0.id == playlistID }) else {
             return PlaylistAddResult(
                 failedURLs: urls,
                 duplicateURLs: []
@@ -175,12 +171,6 @@ final class PlaylistStore {
         var failedURLs: [URL] = []
         var duplicateURLs: [URL] = []
 
-        var existingURLs = Set(
-            playlists[index].items.map {
-                normalizedURL($0.url)
-            }
-        )
-
         for url in urls {
             let normalized = normalizedURL(url)
 
@@ -189,29 +179,44 @@ final class PlaylistStore {
                 continue
             }
 
+            // The scan suspends this MainActor method. Other PlaylistStore
+            // operations may run during that suspension, so never reuse an
+            // array index or duplicate snapshot captured before the await.
+            guard let currentIndex = playlists.firstIndex(where: {
+                $0.id == playlistID
+            }) else {
+                failedURLs.append(url)
+                continue
+            }
+
+            let existingURLs = Set(
+                playlists[currentIndex].items.map {
+                    normalizedURL($0.url)
+                }
+            )
+
             if !allowsDuplicates && existingURLs.contains(normalized) {
                 duplicateURLs.append(url)
                 continue
             }
 
-            playlists[index].items.append(
-                PlaylistItem(
-                    url: normalized
-                )
+            playlists[currentIndex].items.append(
+                PlaylistItem(url: normalized)
             )
-
-            existingURLs.insert(normalized)
         }
 
-        refresh(playlistID)
-        save()
+        // The target may have been deleted while a scan was suspended.
+        // Do not refresh/save a playlist that no longer exists.
+        if playlists.contains(where: { $0.id == playlistID }) {
+            refresh(playlistID)
+            save()
+        }
 
         return PlaylistAddResult(
             failedURLs: failedURLs,
             duplicateURLs: duplicateURLs
         )
     }
-
 
     func remove(
         _ itemIDs: [UUID],
@@ -464,7 +469,7 @@ final class PlaylistStore {
 
         } catch {
 
-            
+
         }
     }
 }

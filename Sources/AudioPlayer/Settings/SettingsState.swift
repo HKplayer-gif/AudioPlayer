@@ -102,8 +102,8 @@ struct SettingsState: Codable, Equatable {
         maximum: Double
     ) -> Double {
         let bounded = min(max(value, 0.0), maximum)
-        let stepped = (bounded / 0.125).rounded() * 0.125
-        return bounded > 0 && stepped == 0 ? 0.125 : min(stepped, maximum)
+        let rounded = (bounded * 100).rounded() / 100
+        return bounded > 0 && rounded == 0 ? 0.01 : min(rounded, maximum)
     }
 
     static let `default` = SettingsState(

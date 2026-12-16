@@ -109,6 +109,7 @@ final class Player {
     }
     private(set) var currentTrackURL: URL?
     private(set) var currentTrackDuration: TimeInterval = 0.0
+    private(set) var playbackSessionGeneration: UInt64 = 0
 
     var currentPlaybackPosition: TimeInterval {
         lastKnownPlaybackPosition
@@ -118,6 +119,7 @@ final class Player {
     var onPlaybackStateChange: ((PlaybackState) -> Void)?
     var onPlaybackRateChange: (() -> Void)?
     var onPlaybackEnded: (() -> Void)?
+    var onPlaybackFailed: ((URL, Error) -> Void)?
 
     var volume: Double = 1.0 {
         didSet {
@@ -689,19 +691,6 @@ final class Player {
         spectrumMonitor.setState(active: active, playing: playbackState == .playing)
     }
 
-    func audioTapDiagnosticsSnapshot() -> AudioTapDiagnosticsSnapshot {
-        let tap = spectrumMonitor.diagnosticsSnapshot()
-        return AudioTapDiagnosticsSnapshot(
-            callbackCount: tap.callbackCount,
-            maxCallbackDurationNanoseconds: tap.maxCallbackDurationNanoseconds,
-            lateIntervals: tap.lateIntervals,
-            maxIntervalNanoseconds: tap.maxIntervalNanoseconds,
-            analysisDroppedFrames: tap.analysisDroppedFrames,
-            playbackState: String(describing: playbackState),
-            processingMode: String(describing: playbackProcessingMode),
-            processingAlgorithm: String(describing: audioProcessingAlgorithm)
-        )
-    }
 
     // MARK: - Persistent Track Restore
 
@@ -739,6 +728,7 @@ final class Player {
     func play(_ url: URL) throws {
         let file = try AVAudioFile(forReading: url)
 
+        playbackSessionGeneration &+= 1
         audioFile = file
         currentTrackURL = url
         playbackPositionOffset = 0.0
@@ -881,8 +871,13 @@ final class Player {
             return
         }
 
-        _ = currentPlaybackPosition(shouldAutoSave: false)
-        _ = currentPlaybackPosition(shouldAutoSave: false, detectPlaybackEnd: false)
+        _ = currentPlaybackPosition(
+            shouldAutoSave: false,
+            detectPlaybackEnd: false
+        )
+        guard playbackState == .playing else {
+            return
+        }
         invalidatePlaybackSchedule()
         activePlaybackNode.stop()
         if audioProcessingAlgorithm == .soundTouch {
@@ -1048,6 +1043,28 @@ final class Player {
 
     func stop() {
         deactivateAllPlaybackPipelines()
+        playbackState = .stopped
+    }
+
+    func shutdown() {
+        if playbackState == .playing {
+            _ = currentPlaybackPosition(
+                shouldAutoSave: false,
+                detectPlaybackEnd: false
+            )
+        }
+
+        if currentTrackURL != nil {
+            savePlaybackProgressImmediately()
+        }
+
+        routeChangeDebounceWorkItem?.cancel()
+        routeChangeDebounceWorkItem = nil
+        deactivateAllPlaybackPipelines()
+        if engine.isRunning {
+            engine.stop()
+        }
+        spectrumMonitor.shutdown()
         playbackState = .stopped
     }
 
@@ -1486,7 +1503,12 @@ final class Player {
 
         do {
             if audioProcessingAlgorithm == .soundTouch {
-                try startSoundTouchPlayback(file: audioFile, position: position, shouldPlay: wasPlaying)
+                try startSoundTouchPlayback(
+                    file: audioFile,
+                    position: position,
+                    shouldPlay: wasPlaying
+                )
+
                 if wasPaused { playbackState = .paused }
                 return
             }
@@ -1623,6 +1645,12 @@ final class Player {
             file.length - targetFrame
         )
 
+        // Restored tracks can enter this path before AVAudioEngine has ever
+        // been started. Direct track selection configures the graph first;
+        // resume/continue must do the same or the node can report playing
+        // while producing no output and no analysis tap data.
+        try configurePlaybackGraph(for: file)
+
         // Silence every lane before stopping the previous one or scheduling the next.
         speedFixLaneMixerA.outputVolume = 0.0
         speedFixLaneMixerB.outputVolume = 0.0
@@ -1660,6 +1688,14 @@ final class Player {
         processor.rate = Float(
             min(max(speed, 0.1), 3.0)
         )
+
+        // Unlike direct track selection, a restored track may reach this
+        // method before the engine has ever been started. Start it only after
+        // all lanes are muted and the target node is reset, avoiding a brief
+        // leak from the previous lane.
+        if !engine.isRunning {
+            try engine.start()
+        }
 
         scheduleSegmentWithCompletion(
             file,
@@ -1740,7 +1776,7 @@ final class Player {
             file: file,
             startPosition: clampedPosition,
             speed: speed,
-            pitchSemitones: playbackPitchOverride ?? pitch
+            pitchSemitones: playbackPitchOverride ?? pitch,
         )
 
         soundTouchGeneration &+= 1
@@ -1780,10 +1816,15 @@ final class Player {
         generation: UInt64
     ) {
         let playerBox = WeakPlayerBox(self)
-        session.requestBuffer { buffer, isEnd in
+        session.requestBuffer { buffer, isEnd, error in
             guard let self = playerBox.player,
                   self.soundTouchGeneration == generation,
                   self.soundTouchSession === session else {
+                return
+            }
+
+            if let error {
+                self.failSoundTouchPlayback(error, generation: generation)
                 return
             }
 
@@ -1847,6 +1888,27 @@ final class Player {
             soundTouchMixer.outputVolume = 1.0
             soundTouchPlayerNode.play()
             playbackState = .playing
+        }
+    }
+
+    private func failSoundTouchPlayback(_ error: Error, generation: UInt64) {
+        guard soundTouchGeneration == generation else { return }
+
+        soundTouchGeneration &+= 1
+        let failedSession = soundTouchSession
+        soundTouchSession = nil
+        failedSession?.cancelAndWait()
+        soundTouchScheduledBuffers = 0
+        soundTouchSourceEnded = false
+        soundTouchShouldPlay = false
+        soundTouchMixer.outputVolume = 0.0
+        soundTouchPlayerNode.stop()
+        soundTouchPlayerNode.reset()
+        playbackState = .stopped
+        savePlaybackProgressImmediately()
+
+        if let currentTrackURL {
+            onPlaybackFailed?(currentTrackURL, error)
         }
     }
 
@@ -1950,10 +2012,15 @@ final class Player {
         generation: UInt64
     ) {
         let playerBox = WeakPlayerBox(self)
-        session.requestBuffer { buffer, isEnd in
+        session.requestBuffer { buffer, isEnd, error in
             guard let self = playerBox.player,
                   self.signalsmithGeneration == generation,
                   self.signalsmithSession === session else {
+                return
+            }
+
+            if let error {
+                self.failSignalsmithPlayback(error, generation: generation)
                 return
             }
 
@@ -2017,6 +2084,27 @@ final class Player {
             signalsmithMixer.outputVolume = 1.0
             signalsmithPlayerNode.play()
             playbackState = .playing
+        }
+    }
+
+    private func failSignalsmithPlayback(_ error: Error, generation: UInt64) {
+        guard signalsmithGeneration == generation else { return }
+
+        signalsmithGeneration &+= 1
+        let failedSession = signalsmithSession
+        signalsmithSession = nil
+        failedSession?.cancelAndWait()
+        signalsmithScheduledBuffers = 0
+        signalsmithSourceEnded = false
+        signalsmithShouldPlay = false
+        signalsmithMixer.outputVolume = 0.0
+        signalsmithPlayerNode.stop()
+        signalsmithPlayerNode.reset()
+        playbackState = .stopped
+        savePlaybackProgressImmediately()
+
+        if let currentTrackURL {
+            onPlaybackFailed?(currentTrackURL, error)
         }
     }
 

@@ -2,11 +2,24 @@ import AVFAudio
 import Foundation
 import SignalsmithBridge
 
-enum SignalsmithStreamError: Error {
+enum SignalsmithStreamError: LocalizedError {
     case unsupportedFormat
     case processorCreationFailed
     case invalidOutputFormat
     case processingFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedFormat:
+            return "The audio format is not supported by Signalsmith processing."
+        case .processorCreationFailed:
+            return "Signalsmith could not create its audio processor."
+        case .invalidOutputFormat:
+            return "Signalsmith could not create a valid output audio buffer."
+        case .processingFailed:
+            return "Signalsmith failed while processing the audio stream."
+        }
+    }
 }
 
 public final class SignalsmithStreamSession: @unchecked Sendable {
@@ -130,21 +143,21 @@ public final class SignalsmithStreamSession: @unchecked Sendable {
     }
 
     public func requestBuffer(
-        completion: @escaping @Sendable (AVAudioPCMBuffer?, Bool) -> Void
+        completion: @escaping @Sendable (AVAudioPCMBuffer?, Bool, Error?) -> Void
     ) {
         queue.async { [weak self] in
             guard let self else {
-                DispatchQueue.main.async { completion(nil, true) }
+                DispatchQueue.main.async { completion(nil, true, CancellationError()) }
                 return
             }
 
             do {
                 let result = try self.makeNextBuffer()
                 DispatchQueue.main.async {
-                    completion(result.buffer, result.isEnd)
+                    completion(result.buffer, result.isEnd, nil)
                 }
             } catch {
-                DispatchQueue.main.async { completion(nil, true) }
+                DispatchQueue.main.async { completion(nil, false, error) }
             }
         }
     }

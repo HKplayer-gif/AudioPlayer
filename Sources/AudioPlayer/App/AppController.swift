@@ -14,6 +14,8 @@ final class AppController {
     var isEnhancedAnimationEnabled: Bool { settings.enableAnimation }
 
     private(set) var hasUnsavedSettingsChanges = false
+    private(set) var isVisualModeTransitioning = false
+    private(set) var isVisualModeTransitionCoverVisible = false
     private(set) var settingsSaveErrorMessage: String?
 
     let selectedFolder: SelectedFolder
@@ -41,11 +43,14 @@ final class AppController {
     private(set) var playbackErrorMessage: String?
     private var playbackMonitorTask: Task<Void, Never>?
     private var playbackGapTask: Task<Void, Never>?
+    private var hasShutdown = false
 
     let browser: Browser
 
     private(set) var isReady = false
     private(set) var isApplicationActive = true
+    private(set) var isWindowVisible = true
+    var isVisualWorkAllowed: Bool { isApplicationActive && isWindowVisible }
     private(set) var playbackUIRefreshToken = 0
     private(set) var accessibilityPermissionRefreshToken = 0
     private var pendingExternalFileURL: URL?
@@ -100,7 +105,7 @@ final class AppController {
         }
 
         nowPlayingController.onPlay = { [weak self] in
-            guard let self else {
+            guard let self, !self.isVisualModeTransitioning else {
                 return
             }
             if self.player.playbackState == .stopped {
@@ -111,28 +116,28 @@ final class AppController {
         }
 
         nowPlayingController.onPause = { [weak self] in
-            guard let self else {
+            guard let self, !self.isVisualModeTransitioning else {
                 return
             }
             self.player.pause()
         }
 
         nowPlayingController.onTogglePlayPause = { [weak self] in
-            guard let self else {
+            guard let self, !self.isVisualModeTransitioning else {
                 return
             }
             self.player.togglePlayPause()
         }
 
         nowPlayingController.onPreviousTrack = { [weak self] in
-            guard let self else {
+            guard let self, !self.isVisualModeTransitioning else {
                 return
             }
             self.handlePreviousTrackCommand()
         }
 
         nowPlayingController.onNextTrack = { [weak self] in
-            guard let self else {
+            guard let self, !self.isVisualModeTransitioning else {
                 return
             }
             self.next()
@@ -140,6 +145,7 @@ final class AppController {
 
         nowPlayingController.onChangePlaybackPosition = { [weak self] position in
             guard let self,
+                  !self.isVisualModeTransitioning,
                   self.player.currentTrackURL != nil,
                   position.isFinite else {
                 return
@@ -174,7 +180,7 @@ final class AppController {
             self?.updateNowPlayingInfo()
         }
         player.onPlaybackStateChange = { [weak self] playbackState in
-            guard let self else {
+            guard let self, !self.hasShutdown else {
                 return
             }
 
@@ -188,6 +194,11 @@ final class AppController {
             case .paused, .stopped:
                 self.stopPlaybackMonitor()
             }
+        }
+
+        player.onPlaybackFailed = { [weak self] url, error in
+            guard let self else { return }
+            self.playbackErrorMessage = "\(url.lastPathComponent): \(error.localizedDescription)"
         }
 
         player.onPlaybackEnded = { [weak self] in
@@ -221,7 +232,7 @@ final class AppController {
         }
 
         keybindManager.onAction = { [weak self] action in
-            guard let self else {
+            guard let self, !self.isVisualModeTransitioning else {
                 return
             }
 
@@ -362,7 +373,7 @@ final class AppController {
     }
 
     private func startPlaybackMonitor() {
-        guard isApplicationActive,
+        guard isVisualWorkAllowed,
               playbackMonitorTask == nil else {
             return
         }
@@ -370,7 +381,7 @@ final class AppController {
         playbackMonitorTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self,
-                      self.isApplicationActive else {
+                      self.isVisualWorkAllowed else {
                     return
                 }
 
@@ -426,6 +437,20 @@ final class AppController {
         hasUnsavedSettingsChanges = value
     }
 
+    func handleMainWindowVisibilityChanged(_ isVisible: Bool) {
+        guard isWindowVisible != isVisible else { return }
+        isWindowVisible = isVisible
+
+        if isVisible {
+            playbackUIRefreshToken &+= 1
+            if isApplicationActive && player.playbackState == .playing {
+                startPlaybackMonitor()
+            }
+        } else {
+            stopPlaybackMonitor()
+        }
+    }
+
     func handleApplicationDidBecomeActive() {
         isApplicationActive = true
         keybindManager.setApplicationActive(true)
@@ -459,7 +484,7 @@ final class AppController {
     }
 
     func saveSettings(_ settings: SettingsState) {
-        _ = keybindManager.canApplySettings(settings)
+        guard !isVisualModeTransitioning else { return }
 
         var normalizedSettings = settings
         if !normalizedSettings.bpmKeyEnabled {
@@ -467,7 +492,38 @@ final class AppController {
         }
 
         let previousSettings = self.settings
+        guard previousSettings.enableAnimation != normalizedSettings.enableAnimation else {
+            applySettings(normalizedSettings, previousSettings: previousSettings)
+            return
+        }
 
+        beginVisualModeTransition {
+            self.applySettings(normalizedSettings, previousSettings: previousSettings)
+        }
+    }
+
+    private func beginVisualModeTransition(apply: @escaping @MainActor () -> Void) {
+        guard !isVisualModeTransitioning else { return }
+        isVisualModeTransitioning = true
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isVisualModeTransitionCoverVisible = true
+            try? await Task.sleep(nanoseconds: 250_000_000)
+
+            // Apply the new mode only after the black cover has completed its fade-in.
+            apply()
+            // Give SwiftUI one display frame to commit the new hierarchy while
+            // the cover is still fully opaque, before starting the fade-out.
+            try? await Task.sleep(nanoseconds: 16_000_000)
+
+            self.isVisualModeTransitionCoverVisible = false
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            self.isVisualModeTransitioning = false
+        }
+    }
+
+    private func applySettings(_ normalizedSettings: SettingsState, previousSettings: SettingsState) {
         do {
             try settingsStore.saveUserSettings(normalizedSettings)
             self.settings = normalizedSettings
@@ -602,19 +658,14 @@ final class AppController {
     }
 
     func toggleAnimationFromHotKey() {
+        guard !isVisualModeTransitioning else { return }
         var updatedSettings = settings
         updatedSettings.enableAnimation.toggle()
-
-        do {
-            try settingsStore.saveUserSettings(updatedSettings)
-            settings = updatedSettings
-        } catch {
-            settingsSaveErrorMessage = "Audio Player couldn't save the Animation setting. Your change has not been applied.\n\nDetails: \(error.localizedDescription)"
-        }
+        saveSettings(updatedSettings)
     }
 
     func toggleScreenEffectFromHotKey() {
-        guard settings.bpmKeyEnabled else { return }
+        guard !isVisualModeTransitioning, settings.bpmKeyEnabled else { return }
 
         var updatedSettings = settings
         updatedSettings.screenEffectEnabled.toggle()
@@ -625,15 +676,24 @@ final class AppController {
             keybindManager.updateSettings(updatedSettings)
             screenEffectController.updateSettings(updatedSettings)
         } catch {
-            
+
         }
     }
 
     func shutdown() {
+        guard !hasShutdown else { return }
+        hasShutdown = true
+
         bpmKeyAnalysisTask?.cancel()
         bpmKeyAnalysisTask = nil
+        stopPlaybackMonitor()
+        cancelPendingPlaybackGap()
+
+        player.shutdown()
+        keybindManager.shutdown()
         screenEffectController.shutdown()
         animationHotKeyManager.shutdown()
+        nowPlayingController.shutdown()
     }
 
     func deleteAllUserData() {
@@ -680,7 +740,7 @@ final class AppController {
         do {
             try StateStore.deleteAllUserData()
         } catch {
-            
+
         }
     }
 
@@ -718,7 +778,7 @@ final class AppController {
         source: QueueSource,
         url: URL
     ) {
-        
+
         player.stop()
         playbackQueue = nil
         currentPlaylistItemID = nil
@@ -762,19 +822,33 @@ final class AppController {
             return
         }
 
+        // PlayerState owns the actual restored track and its saved progress.
+        // The queue snapshot may have been written separately before a crash.
+        guard let restoredTrackURL = player.currentTrackURL,
+              let restoredIndex = snapshot.urls.firstIndex(where: {
+                  $0.standardizedFileURL == restoredTrackURL.standardizedFileURL
+              }) else {
+            persistence.clearQueueResume()
+            return
+        }
+
+        var reconciledSnapshot = snapshot
+        reconciledSnapshot.currentIndex = restoredIndex
+        reconciledSnapshot.currentURL = snapshot.urls[restoredIndex]
+
         guard let queue = PlaybackQueue(
             player: player,
-            snapshot: snapshot,
+            snapshot: reconciledSnapshot,
             pitchCycleContext: pitchCyclePlaybackContext
         ) else {
-            
+            persistence.clearQueueResume()
             return
         }
 
         queue.playbackMode = playbackMode
         attachQueuePersistence(queue)
         playbackQueue = queue
-
+        persistence.saveQueueResume(queue.resumeSnapshot)
     }
 
     func handleExternalFileOpen(_ url: URL) {
@@ -798,7 +872,7 @@ final class AppController {
     }
 
     private func initialize() async {
-        
+
 
         switch persistence.appState.librarySortOrder {
         case "nameDescending":
@@ -861,7 +935,7 @@ final class AppController {
         if let folderURL = selectedFolder.folderURL {
             await library.refresh(from: folderURL)
 
-        
+
         }
 
         if !hasExternalOpen {
@@ -877,7 +951,7 @@ final class AppController {
 
         processPendingExternalFileOpenIfReady()
 
-        
+
     }
 
     func play(_ track: Track) {
@@ -895,7 +969,7 @@ final class AppController {
             source: .library,
             pitchCycleContext: pitchCyclePlaybackContext
         ) else {
-            
+
             return
         }
 
@@ -935,7 +1009,7 @@ final class AppController {
             source: .singleFile,
             pitchCycleContext: pitchCyclePlaybackContext
         ) else {
-            
+
             return false
         }
 
@@ -964,12 +1038,14 @@ final class AppController {
         return true
     }
 
-    func playHistory(_ url: URL) {
+    @discardableResult
+    func playHistory(_ url: URL) -> FileAvailability {
         currentPlaylistItemID = nil
         currentPlaylistID = nil
 
-        guard history.validate(url) else {
-            return
+        let availability = history.validate(url)
+        guard availability == .available else {
+            return availability
         }
 
         pitchCycles.resetCycleForNewQueue()
@@ -983,8 +1059,7 @@ final class AppController {
             source: .history,
             pitchCycleContext: pitchCyclePlaybackContext
         ) else {
-            
-            return
+            return .available
         }
 
         queue.playbackMode = playbackMode
@@ -1009,8 +1084,9 @@ final class AppController {
                 url: url
             )
         }
-    }
 
+        return .available
+    }
 
     func playPlaylistTrack(
         _ itemID: UUID,
@@ -1044,7 +1120,7 @@ final class AppController {
             source: .playlist,
             pitchCycleContext: pitchCyclePlaybackContext
         ) else {
-            
+
             return
         }
 
@@ -1161,7 +1237,7 @@ final class AppController {
         do {
             try queue.playbackReachedEnd()
         } catch {
-            
+
         }
     }
 
@@ -1185,7 +1261,7 @@ final class AppController {
                     origin: .navigation
                 )
             } catch {
-                
+
             }
 
             return
@@ -1252,7 +1328,7 @@ final class AppController {
                     origin: .navigation
                 )
             } catch {
-                
+
             }
 
             return

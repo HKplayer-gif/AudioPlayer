@@ -5,7 +5,6 @@ final class NowPlayingController {
 
     private let commandCenter =
         MPRemoteCommandCenter.shared()
-    private var lastLoggedCommandState: String?
 
     var onPlay: (() -> Void)?
     var onPause: (() -> Void)?
@@ -27,19 +26,16 @@ final class NowPlayingController {
         commandCenter.changePlaybackPositionCommand.isEnabled = false
 
         commandCenter.playCommand.addTarget { [weak self] _ in
-            NSLog("AudioPlayer Now Playing: system play command received.")
             self?.onPlay?()
             return .success
         }
 
         commandCenter.pauseCommand.addTarget { [weak self] _ in
-            NSLog("AudioPlayer Now Playing: system pause command received.")
             self?.onPause?()
             return .success
         }
 
         commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
-            NSLog("AudioPlayer Now Playing: system toggle-play-pause command received.")
             self?.onTogglePlayPause?()
             return .success
         }
@@ -66,6 +62,19 @@ final class NowPlayingController {
         }
     }
 
+    func shutdown() {
+        commandCenter.playCommand.isEnabled = false
+        commandCenter.pauseCommand.isEnabled = false
+        commandCenter.togglePlayPauseCommand.isEnabled = false
+        commandCenter.previousTrackCommand.isEnabled = false
+        commandCenter.nextTrackCommand.isEnabled = false
+        commandCenter.changePlaybackPositionCommand.isEnabled = false
+
+        let infoCenter = MPNowPlayingInfoCenter.default()
+        infoCenter.nowPlayingInfo = nil
+        infoCenter.playbackState = .stopped
+    }
+
     func update(
         playbackState: Player.PlaybackState,
         currentTrackURL: URL?,
@@ -79,11 +88,6 @@ final class NowPlayingController {
         let duration = max(0.0, currentTrackDuration)
 
         let hasTrack = currentTrackURL != nil
-        let commandState = "track=\(hasTrack), playback=\(playbackState), controls=\(playbackControlEnabled), navigation=\(trackNavigationEnabled)"
-        if commandState != lastLoggedCommandState {
-            lastLoggedCommandState = commandState
-            NSLog("AudioPlayer Now Playing: %@.", commandState)
-        }
         commandCenter.playCommand.isEnabled = hasTrack && playbackControlEnabled
         commandCenter.pauseCommand.isEnabled = hasTrack && playbackControlEnabled
         commandCenter.togglePlayPauseCommand.isEnabled = hasTrack && playbackControlEnabled
